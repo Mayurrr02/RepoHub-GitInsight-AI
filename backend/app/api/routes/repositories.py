@@ -435,6 +435,16 @@ def _redis_broker_reachable() -> bool:
         return False
 
 
+def _celery_worker_active() -> bool:
+    try:
+        from app.workers.celery_app import celery_app
+        inspector = celery_app.control.inspect(timeout=0.4)
+        ping_res = inspector.ping() if inspector else None
+        return bool(ping_res)
+    except Exception:
+        return False
+
+
 @router.post("/sync", response_model=SyncQueued, status_code=202)
 def queue_sync(user: User = Depends(current_user), db: Session = Depends(get_db)):
     if not user.github_account:
@@ -445,7 +455,7 @@ def queue_sync(user: User = Depends(current_user), db: Session = Depends(get_db)
     db.refresh(job)
 
     dispatched = False
-    if _redis_broker_reachable():
+    if _redis_broker_reachable() and _celery_worker_active():
         try:
             sync_repositories.delay(job.id)
             dispatched = True

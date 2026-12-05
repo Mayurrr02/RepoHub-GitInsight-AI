@@ -55,16 +55,31 @@ async def fetch_user(access_token: str) -> dict:
 
 
 async def fetch_repositories(access_token: str) -> list[dict]:
+    repos: list[dict] = []
     async with httpx.AsyncClient(
         headers={"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github+json"},
         timeout=20.0,
     ) as client:
-        response = await client.get(
-            f"{GITHUB_API}/user/repos",
-            params={"per_page": 100, "sort": "updated", "affiliation": "owner,collaborator,organization_member"},
-        )
-        response.raise_for_status()
-        return response.json()
+        page = 1
+        while True:
+            response = await client.get(
+                f"{GITHUB_API}/user/repos",
+                params={
+                    "per_page": 100,
+                    "page": page,
+                    "sort": "updated",
+                    "affiliation": "owner,collaborator,organization_member",
+                },
+            )
+            response.raise_for_status()
+            batch = response.json()
+            if not isinstance(batch, list) or not batch:
+                break
+            repos.extend(batch)
+            if len(batch) < 100:
+                break
+            page += 1
+    return repos
 
 
 async def _github_request(client: httpx.AsyncClient, url: str, params: dict | None = None, retries: int = 2) -> httpx.Response | None:
@@ -219,7 +234,7 @@ def persist_repositories(db: Session, user_id: int, repos: list[dict]) -> int:
 
 
 def _upsert(db: Session, model, filters: dict, values: dict):
-    item = db.query(model).filter_by(**filters).one_or_none()
+    item = db.query(model).filter_by(**filters).first()
     if item:
         for key, value in values.items():
             setattr(item, key, value)
@@ -373,20 +388,29 @@ def persist_repository_data(db: Session, repository: Repository, data: dict) -> 
 
     # 4. Persist Pull Requests
     pull_map = {}
+    valid_pulls = [p for p in data.get("pulls", []) if isinstance(p, dict) and "id" in p and "number" in p]
     pr_files_map = {}
     for idx, pr_files in enumerate(data.get("pr_files", [])):
-        if idx < len(data.get("pulls", [])):
-            pr_item = data.get("pulls")[idx]
-            if isinstance(pr_item, dict) and "number" in pr_item:
-                pr_files_map[pr_item["number"]] = pr_files
+        if idx < len(valid_pulls):
+            pr_files_map[valid_pulls[idx]["number"]] = pr_files
 
-    for item in data.get("pulls", []):
-        if not isinstance(item, dict) or "id" not in item:
-            continue
+    for item in valid_pulls:
         number = item["number"]
-        base_data = item.get("base", {}) if isinstance(item.get("base"), dict) else {}
-        head_data = item.get("head", {}) if isinstance(item.get("head"), dict) else {}
-        labels = [l["name"] for l in item.get("labels", []) if isinstance(l, dict) and "name" in l]
+        base_data = item.get("base") if isinstance(item.get("base"), dict) else {}
+        head_data = item.get("head") if isinstance(item.get("head"), dict) else {}
+        labels = [l["name"] for l in (item.get("labels") or []) if isinstance(l, dict) and "name" in l]
+        files_for_pr = pr_files_map.get(number, [])
+        valid_pr_files = [f for f in files_for_pr if isinstance(f, dict) and "filename" in f] if isinstance(files_for_pr, list) else []
+
+        additions = item.get("additions")
+        if additions is None and valid_pr_files:
+            additions = sum(f.get("additions", 0) for f in valid_pr_files)
+        deletions = item.get("deletions")
+        if deletions is None and valid_pr_files:
+            deletions = sum(f.get("deletions", 0) for f in valid_pr_files)
+        changed_files_count = item.get("changed_files")
+        if changed_files_count is None and valid_pr_files:
+            changed_files_count = len(valid_pr_files)
 
         pr_obj = _upsert(
             db,
@@ -396,7 +420,7 @@ def persist_repository_data(db: Session, repository: Repository, data: dict) -> 
                 "number": number,
                 "title": item.get("title"),
                 "body": item.get("body"),
-                "author_login": item.get("user", {}).get("login") if item.get("user") else None,
+                "author_login": item.get("user", {}).get("login") if isinstance(item.get("user"), dict) else None,
                 "state": item.get("state", "open"),
                 "created_at": _time(item.get("created_at")) or datetime.now(timezone.utc),
                 "merged_at": _time(item.get("merged_at")),
@@ -405,6 +429,9 @@ def persist_repository_data(db: Session, repository: Repository, data: dict) -> 
                 "head_branch": head_data.get("ref"),
                 "base_sha": base_data.get("sha"),
                 "head_sha": head_data.get("sha"),
+                "additions": additions or 0,
+                "deletions": deletions or 0,
+                "changed_files_count": changed_files_count or 0,
                 "merge_commit_sha": item.get("merge_commit_sha"),
                 "labels": json.dumps(labels) if labels else None,
             },
@@ -412,12 +439,9 @@ def persist_repository_data(db: Session, repository: Repository, data: dict) -> 
         pull_map[number] = pr_obj
 
         # Persist PR files
-        files_for_pr = pr_files_map.get(number, [])
-        if files_for_pr and isinstance(files_for_pr, list):
+        if valid_pr_files:
             db.flush()
-            for f in files_for_pr:
-                if not isinstance(f, dict) or "filename" not in f:
-                    continue
+            for f in valid_pr_files:
                 raw_patch = f.get("patch")
                 patch = raw_patch[:50000] if raw_patch else None
                 _upsert(
@@ -437,16 +461,14 @@ def persist_repository_data(db: Session, repository: Repository, data: dict) -> 
     # 5. Persist Reviews and Review Comments
     review_comments_map = {}
     for idx, comments in enumerate(data.get("review_comments", [])):
-        if idx < len(data.get("pulls", [])):
-            pr_item = data.get("pulls")[idx]
-            if isinstance(pr_item, dict) and "number" in pr_item:
-                review_comments_map[pr_item["number"]] = comments
+        if idx < len(valid_pulls):
+            review_comments_map[valid_pulls[idx]["number"]] = comments
 
     for idx, review_list in enumerate(data.get("reviews", [])):
-        if idx >= len(data.get("pulls", [])):
+        if idx >= len(valid_pulls):
             break
-        pr_item = data.get("pulls")[idx]
-        if not isinstance(pr_item, dict) or pr_item.get("number") not in pull_map:
+        pr_item = valid_pulls[idx]
+        if pr_item["number"] not in pull_map:
             continue
         pr_record = pull_map[pr_item["number"]]
 
@@ -458,7 +480,7 @@ def persist_repository_data(db: Session, repository: Repository, data: dict) -> 
                 Review,
                 {"pull_request_id": pr_record.id, "github_id": review["id"]},
                 {
-                    "reviewer_login": review.get("user", {}).get("login") if review.get("user") else None,
+                    "reviewer_login": review.get("user", {}).get("login") if isinstance(review.get("user"), dict) else None,
                     "state": review.get("state", "COMMENTED"),
                     "submitted_at": _time(review.get("submitted_at")),
                     "body": review.get("body"),
@@ -483,24 +505,22 @@ def persist_repository_data(db: Session, repository: Repository, data: dict) -> 
                         "line": c.get("line") or c.get("original_line"),
                         "commit_sha": c.get("commit_id"),
                         "body": c.get("body", ""),
-                        "author_login": c.get("user", {}).get("login") if c.get("user") else None,
+                        "author_login": c.get("user", {}).get("login") if isinstance(c.get("user"), dict) else None,
                         "created_at": _time(c.get("created_at")) or datetime.now(timezone.utc),
                     },
                 )
 
     # 6. Persist Issues and Issue Comments
+    valid_issues = [i for i in data.get("issues", []) if isinstance(i, dict) and "id" in i]
+    numbered_issues = [i for i in valid_issues if "number" in i]
     issue_comments_map = {}
     for idx, comments in enumerate(data.get("issue_comments", [])):
-        if idx < len(data.get("issues", [])):
-            issue_item = data.get("issues")[idx]
-            if isinstance(issue_item, dict) and "number" in issue_item:
-                issue_comments_map[issue_item["number"]] = comments
+        if idx < len(numbered_issues):
+            issue_comments_map[numbered_issues[idx]["number"]] = comments
 
-    for item in data.get("issues", []):
-        if not isinstance(item, dict) or "id" not in item:
-            continue
+    for item in valid_issues:
         number = item.get("number")
-        labels = [l["name"] for l in item.get("labels", []) if isinstance(l, dict) and "name" in l]
+        labels = [l["name"] for l in (item.get("labels") or []) if isinstance(l, dict) and "name" in l]
         iss_obj = _upsert(
             db,
             Issue,
@@ -509,7 +529,7 @@ def persist_repository_data(db: Session, repository: Repository, data: dict) -> 
                 "number": number,
                 "title": item.get("title"),
                 "body": item.get("body"),
-                "author_login": item.get("user", {}).get("login") if item.get("user") else None,
+                "author_login": item.get("user", {}).get("login") if isinstance(item.get("user"), dict) else None,
                 "state": item.get("state", "open"),
                 "labels": json.dumps(labels) if labels else None,
                 "created_at": _time(item.get("created_at")) or datetime.now(timezone.utc),
@@ -527,7 +547,7 @@ def persist_repository_data(db: Session, repository: Repository, data: dict) -> 
                     IssueComment,
                     {"issue_id": iss_obj.id, "github_id": c["id"]},
                     {
-                        "author_login": c.get("user", {}).get("login") if c.get("user") else None,
+                        "author_login": c.get("user", {}).get("login") if isinstance(c.get("user"), dict) else None,
                         "body": c.get("body", ""),
                         "created_at": _time(c.get("created_at")) or datetime.now(timezone.utc),
                     },

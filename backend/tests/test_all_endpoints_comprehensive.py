@@ -367,3 +367,86 @@ def test_root_ws_endpoint(client, db):
         assert msg["event"] == "connected"
         ws.send_text("ping")
         assert ws.receive_text() == "pong"
+
+
+def test_sync_repositories_end_to_end_pipeline(client, db):
+    from app.workers.tasks import sync_repositories
+
+    user = User(github_id=9701, login="e2e-sync-user", name="Sync User")
+    db.add(user)
+    db.flush()
+    db.add(GitHubAccount(user_id=user.id, access_token="gho_sync_token", scope="read:user repo"))
+    db.commit()
+
+    fake_repos = [
+        {
+            "id": 97001,
+            "name": "synced-app",
+            "full_name": "e2e-sync-user/synced-app",
+            "html_url": "https://github.com/e2e-sync-user/synced-app",
+            "description": "End-to-end sync verification repo",
+            "private": False,
+            "language": "Python",
+            "stargazers_count": 12,
+            "default_branch": "main",
+            "updated_at": "2026-12-01T00:00:00Z",
+        }
+    ]
+    fake_repo_data = {
+        "metadata": {"default_branch": "main", "description": "End-to-end sync verification repo", "stargazers_count": 12},
+        "branches": [{"name": "main", "commit": {"sha": "syncsha001"}, "protected": True}],
+        "commits": [
+            {
+                "sha": "syncsha001",
+                "commit": {
+                    "author": {"name": "Sync User", "email": "sync@example.com", "date": "2026-12-05T12:00:00Z"},
+                    "message": "feat: initial commit",
+                },
+                "author": {"login": "e2e-sync-user"},
+                "parents": [],
+                "html_url": "https://github.com/e2e-sync-user/synced-app/commit/syncsha001",
+            }
+        ],
+        "commit_details": [
+            {
+                "sha": "syncsha001",
+                "stats": {"additions": 10, "deletions": 0, "total": 10},
+                "files": [{"filename": "app/service.py", "status": "added", "additions": 10, "deletions": 0, "changes": 10}],
+            }
+        ],
+        "pulls": [],
+        "pr_files": [],
+        "reviews": [],
+        "review_comments": [],
+        "issues": [],
+        "issue_comments": [],
+        "releases": [],
+        "contributors": [{"id": 9701, "login": "e2e-sync-user", "contributions": 1}],
+        "languages": {"Python": 5000},
+    }
+
+    job = SyncJob(user_id=user.id, status="queued")
+    db.add(job)
+    db.commit()
+
+    with patch("app.workers.tasks.fetch_repositories", new=AsyncMock(return_value=fake_repos)), \
+         patch("app.workers.tasks.fetch_repository_data", new=AsyncMock(return_value=fake_repo_data)), \
+         patch("app.services.code_indexer.fetch_repository_tree", new=AsyncMock(return_value=[{"type": "blob", "path": "app/service.py"}])), \
+         patch("app.services.code_indexer.fetch_file_content", new=AsyncMock(return_value="def sync_handler():\n    return 'ok'\n")):
+        synced_count = sync_repositories(job.id)
+        assert synced_count == 1
+
+    headers = _auth(user)
+    repos = client.get("/api/v1/repositories", headers=headers).json()
+    assert len(repos) == 1
+    repo_id = repos[0]["id"]
+
+    status_resp = client.get(f"/api/v1/repositories/{repo_id}/sync-status", headers=headers)
+    assert status_resp.status_code == 200
+    assert status_resp.json()["last_job_status"] == "completed"
+    assert status_resp.json()["indexing_status"] == "completed"
+    assert status_resp.json()["last_commit_sha"] == "syncsha001"
+
+    search_resp = client.get(f"/api/v1/repositories/{repo_id}/files/search?q=sync_handler", headers=headers)
+    assert search_resp.status_code == 200
+    assert search_resp.json()["total_hits"] == 1
