@@ -1,4 +1,5 @@
 import ast
+import asyncio
 import hashlib
 import json
 import logging
@@ -405,8 +406,15 @@ async def index_repository_revision(
         total_symbols = 0
         indexed_files = 0
 
-        for file_path in prioritized_files:
-            content = await fetch_file_content(access_token, repository.full_name, file_path, ref=commit_sha)
+        sem = asyncio.Semaphore(5)
+
+        async def _fetch_limited(fp: str) -> tuple[str, str | None]:
+            async with sem:
+                return fp, await fetch_file_content(access_token, repository.full_name, fp, ref=commit_sha)
+
+        fetched_files = await asyncio.gather(*(_fetch_limited(fp) for fp in prioritized_files))
+
+        for file_path, content in fetched_files:
             if not content or len(content.encode("utf-8")) > MAX_FILE_SIZE:
                 continue
 

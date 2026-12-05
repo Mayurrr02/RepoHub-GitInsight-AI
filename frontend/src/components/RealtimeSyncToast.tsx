@@ -8,7 +8,7 @@ export function RealtimeSyncToast({ lastEvent }: { lastEvent: WSEvent | null }) 
     visible: boolean;
     progress: number;
     step: string;
-    status: 'idle' | 'running' | 'completed' | 'failed';
+    status: 'idle' | 'running' | 'completed' | 'partial' | 'failed';
   }>({
     visible: false,
     progress: 0,
@@ -27,11 +27,12 @@ export function RealtimeSyncToast({ lastEvent }: { lastEvent: WSEvent | null }) 
         status: 'running',
       });
     } else if (lastEvent.event === 'sync_completed') {
+      const failedCount = Number(lastEvent.data?.failed_count || 0);
       setSyncState({
         visible: true,
         progress: 100,
         step: lastEvent.data?.message || 'Sync completed successfully!',
-        status: 'completed',
+        status: failedCount > 0 ? 'partial' : 'completed',
       });
 
       // Automatically invalidate queries to refresh all UI tables and charts
@@ -72,7 +73,7 @@ export function RealtimeSyncToast({ lastEvent }: { lastEvent: WSEvent | null }) 
               <span className="relative inline-flex h-3 w-3 rounded-full bg-blue-500"></span>
             </span>
           )}
-          {syncState.status === 'completed' && (
+        {(syncState.status === 'completed' || syncState.status === 'partial') && (
             <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400 text-xs font-bold">
               ✓
             </span>
@@ -85,6 +86,7 @@ export function RealtimeSyncToast({ lastEvent }: { lastEvent: WSEvent | null }) 
           <span className="text-sm font-semibold text-slate-900 dark:text-slate-200">
             {syncState.status === 'running' && 'Live Synchronization'}
             {syncState.status === 'completed' && 'Synchronization Complete'}
+            {syncState.status === 'partial' && 'Synchronization Partially Complete'}
             {syncState.status === 'failed' && 'Synchronization Failed'}
           </span>
         </div>
