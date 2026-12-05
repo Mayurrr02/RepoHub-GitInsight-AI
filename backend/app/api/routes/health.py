@@ -60,25 +60,31 @@ def comprehensive_health(response: Response):
         )
 
     # 3. Celery Status Check
-    try:
-        from app.workers.celery_app import celery_app
-        inspector = celery_app.control.inspect(timeout=1.0)
-        ping_res = inspector.ping() if inspector else None
-        if ping_res:
-            components["celery_workers"] = HealthComponentStatus(
-                status="ok",
-                details=f"Active worker nodes: {list(ping_res.keys())}"
-            )
-        else:
-            components["celery_workers"] = HealthComponentStatus(
-                status="warning",
-                details="No worker heartbeat response; tasks queued in Redis"
-            )
-    except Exception as exc:
+    if components["redis"].status != "ok":
         components["celery_workers"] = HealthComponentStatus(
-            status="error",
-            details=str(exc)
+            status="warning",
+            details="Celery inspect skipped: Redis broker unavailable"
         )
+    else:
+        try:
+            from app.workers.celery_app import celery_app
+            inspector = celery_app.control.inspect(timeout=1.0)
+            ping_res = inspector.ping() if inspector else None
+            if ping_res:
+                components["celery_workers"] = HealthComponentStatus(
+                    status="ok",
+                    details=f"Active worker nodes: {list(ping_res.keys())}"
+                )
+            else:
+                components["celery_workers"] = HealthComponentStatus(
+                    status="warning",
+                    details="No worker heartbeat response; tasks queued in Redis"
+                )
+        except Exception as exc:
+            components["celery_workers"] = HealthComponentStatus(
+                status="error",
+                details=str(exc)
+            )
 
     if overall_status == "unhealthy":
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE

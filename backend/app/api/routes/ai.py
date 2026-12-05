@@ -89,7 +89,7 @@ def get_conversation_detail(
     messages = db.scalars(
         select(AIMessage)
         .where(AIMessage.conversation_id == conv.id)
-        .order_by(AIMessage.created_at.asc())
+        .order_by(AIMessage.id.asc())
     ).all()
 
     msg_outs = []

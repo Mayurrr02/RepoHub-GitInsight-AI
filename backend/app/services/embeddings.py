@@ -33,9 +33,6 @@ def generate_deterministic_embedding(text: str, dim: int = 64) -> list[float]:
 
 
 class EmbeddingService:
-    def __init__(self):
-        self.settings = get_settings()
-
     async def get_embedding(self, text: str) -> list[float]:
         """Generate embedding vector for a single string."""
         results = await self.get_embeddings_batch([text])
@@ -46,23 +43,34 @@ class EmbeddingService:
         if not texts:
             return []
 
+        settings = get_settings()
         # Try Google GenAI if key is configured
-        if self.settings.gemini_api_key:
+        if settings.gemini_api_key:
             try:
                 from google import genai
-                client = genai.Client(api_key=self.settings.gemini_api_key)
-                # Google GenAI text-embedding-004
-                response = client.models.embed_content(
-                    model="text-embedding-004",
-                    contents=list(texts),
+                client = genai.Client(
+                    api_key=settings.gemini_api_key,
+                    http_options=genai.types.HttpOptions(
+                        timeout=15000,
+                        retry_options=genai.types.HttpRetryOptions(attempts=2),
+                    ),
                 )
-                if response and hasattr(response, "embeddings") and response.embeddings:
-                    embeddings = []
-                    for emb in response.embeddings:
-                        if hasattr(emb, "values"):
-                            embeddings.append([float(x) for x in emb.values])
-                    if len(embeddings) == len(texts):
-                        return embeddings
+                for model_name in ("gemini-embedding-001", "gemini-embedding-2"):
+                    try:
+                        response = client.models.embed_content(
+                            model=model_name,
+                            contents=list(texts),
+                        )
+                        if response and hasattr(response, "embeddings") and response.embeddings:
+                            embeddings = [
+                                [float(x) for x in emb.values]
+                                for emb in response.embeddings
+                                if hasattr(emb, "values")
+                            ]
+                            if len(embeddings) == len(texts):
+                                return embeddings
+                    except Exception:
+                        continue
             except Exception as exc:
                 logger.warning(f"Google GenAI embedding call failed ({exc}). Using deterministic fallback.")
 

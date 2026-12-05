@@ -307,8 +307,10 @@ def get_file_content(
 ):
     """Get bounded file content from indexed repository code chunks."""
     repo = check_repository_access(db, id, user.id)
+    if end_line < start_line:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="end_line must be >= start_line")
     try:
-        res = get_file_content_bounded(db, repo.id, user.id, path, start_line, end_line)
+        res = get_file_content_bounded(db, repo.id, user.id, path, start_line, end_line, revision=revision)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     if not res.get("found"):
@@ -317,7 +319,7 @@ def get_file_content(
     return FileContentResponse(
         repository_id=repo.id,
         path=path,
-        revision=revision or "HEAD",
+        revision=revision or res.get("commit_sha") or "HEAD",
         content=res["content"],
         size=len(res["content"]),
         total_lines=res["total_lines"],
@@ -351,6 +353,7 @@ def get_repository_health_breakdown(
     """Explainable repository health assessment and component scores."""
     repo = check_repository_access(db, id, user.id)
     metric = calculate_repository_metrics(db, repo)
+    db.commit()
     cursor = db.scalar(select(RepositorySyncCursor).where(RepositorySyncCursor.repository_id == repo.id))
 
     commit_count = db.query(Commit).filter(Commit.repository_id == repo.id).count()
@@ -367,8 +370,8 @@ def get_repository_health_breakdown(
         "merge_rate": metric.merge_rate,
         "issue_resolution_rate": metric.issue_resolution_rate,
         "factors": [
-            {"name": "PR Merge Efficiency", "weight": "30%", "score": round(metric.merge_rate * 100, 1)},
-            {"name": "Issue Resolution Efficiency", "weight": "30%", "score": round(metric.issue_resolution_rate * 100, 1)},
+            {"name": "PR Merge Efficiency", "weight": "30%", "score": round(metric.merge_rate, 1)},
+            {"name": "Issue Resolution Efficiency", "weight": "30%", "score": round(metric.issue_resolution_rate, 1)},
             {"name": "Git Velocity & Contribution", "weight": "40%", "score": metric.activity_score},
         ],
         "totals": {
@@ -392,14 +395,17 @@ async def trigger_code_index(
     if not user.github_account:
         raise HTTPException(status_code=400, detail="User does not have a connected GitHub account")
 
+    repo_id = repo.id
+    access_token = user.github_account.access_token
+
     # Run in background task / thread
     def _run_indexer():
         from app.db.session import SessionLocal
         t_db = SessionLocal()
         try:
-            t_repo = t_db.get(Repository, repo.id)
+            t_repo = t_db.get(Repository, repo_id)
             if t_repo:
-                asyncio.run(index_repository_revision(t_db, t_repo, user.github_account.access_token, revision))
+                asyncio.run(index_repository_revision(t_db, t_repo, access_token, revision))
         finally:
             t_db.close()
 
@@ -408,9 +414,25 @@ async def trigger_code_index(
 
     return {
         "status": "indexing_started",
-        "repository_id": repo.id,
+        "repository_id": repo_id,
         "revision": revision or "HEAD",
     }
+
+
+def _redis_broker_reachable() -> bool:
+    try:
+        import redis
+        from app.core.config import get_settings
+        redis_url = get_settings().redis_url
+        kwargs = {"socket_connect_timeout": 0.5, "socket_timeout": 0.5}
+        if redis_url.startswith("rediss://"):
+            kwargs["ssl_cert_reqs"] = None
+        client = redis.from_url(redis_url, **kwargs)
+        client.ping()
+        client.close()
+        return True
+    except Exception:
+        return False
 
 
 @router.post("/sync", response_model=SyncQueued, status_code=202)
@@ -422,12 +444,16 @@ def queue_sync(user: User = Depends(current_user), db: Session = Depends(get_db)
     db.commit()
     db.refresh(job)
 
-    try:
-        sync_repositories.delay(job.id)
-    except Exception as exc:
-        logger.warning(
-            f"Celery task dispatch failed ({exc}). Running sync asynchronously via background worker thread."
-        )
+    dispatched = False
+    if _redis_broker_reachable():
+        try:
+            sync_repositories.delay(job.id)
+            dispatched = True
+        except Exception as exc:
+            logger.warning(f"Celery task dispatch failed ({exc}). Falling back to background worker thread.")
+
+    if not dispatched:
+        logger.info("Running repository sync asynchronously via background worker thread.")
         thread = threading.Thread(target=sync_repositories, args=(job.id,), daemon=True)
         thread.start()
 

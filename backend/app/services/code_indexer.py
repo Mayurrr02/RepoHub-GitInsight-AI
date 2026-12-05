@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from app.models import CodeChunk, CodeSymbol, Repository, RepositorySyncCursor
+from app.services.embeddings import embedding_service
 from app.services.github import fetch_file_content, fetch_repository_tree
 
 logger = logging.getLogger("repohub.indexer")
@@ -412,12 +413,17 @@ async def index_repository_revision(
             lang = detect_language(file_path)
             chunks, symbols = extract_chunks_and_symbols(file_path, content)
 
+            chunks_to_embed: list[CodeChunk] = []
             for chunk in chunks:
                 c_hash = hash_content(chunk.content)
                 # Check for existing embedding with the same content hash in this repo
                 existing_emb = db.scalar(
                     select(CodeChunk.embedding)
-                    .where(CodeChunk.repository_id == repository.id, CodeChunk.content_hash == c_hash)
+                    .where(
+                        CodeChunk.repository_id == repository.id,
+                        CodeChunk.content_hash == c_hash,
+                        CodeChunk.embedding.isnot(None),
+                    )
                     .limit(1)
                 )
 
@@ -435,7 +441,17 @@ async def index_repository_revision(
                     embedding=existing_emb,
                 )
                 db.add(chunk_obj)
+                if existing_emb is None:
+                    chunks_to_embed.append(chunk_obj)
                 total_chunks += 1
+
+            if chunks_to_embed:
+                try:
+                    vectors = await embedding_service.get_embeddings_batch([c.content for c in chunks_to_embed])
+                    for c_obj, vec in zip(chunks_to_embed, vectors):
+                        c_obj.embedding = json.dumps(vec)
+                except Exception as emb_exc:
+                    logger.warning(f"Embedding generation skipped for {file_path}: {emb_exc}")
 
             for sym in symbols:
                 sym_obj = CodeSymbol(

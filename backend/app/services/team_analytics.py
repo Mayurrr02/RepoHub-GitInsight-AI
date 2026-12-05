@@ -166,8 +166,9 @@ def calculate_team_productivity(db: Session, org_id: int, weeks: int = 12) -> di
     for c in commits:
         c_time = _ensure_tz(c.committed_at)
         if c_time:
-            for b_key, b_data in weekly_buckets.items():
-                if b_data["start_time"] <= c_time < b_data["end_time"]:
+            for idx, b_data in enumerate(weekly_buckets.values()):
+                in_bucket = b_data["start_time"] <= c_time <= b_data["end_time"] if idx == len(weekly_buckets) - 1 else b_data["start_time"] <= c_time < b_data["end_time"]
+                if in_bucket:
                     b_data["commits"] += 1
                     if c.author_login:
                         b_data["contributors"].add(c.author_login)
@@ -176,8 +177,9 @@ def calculate_team_productivity(db: Session, org_id: int, weeks: int = 12) -> di
     for pr in merged_prs:
         pr_merged_time = _ensure_tz(pr.merged_at)
         if pr_merged_time:
-            for b_key, b_data in weekly_buckets.items():
-                if b_data["start_time"] <= pr_merged_time < b_data["end_time"]:
+            for idx, b_data in enumerate(weekly_buckets.values()):
+                in_bucket = b_data["start_time"] <= pr_merged_time <= b_data["end_time"] if idx == len(weekly_buckets) - 1 else b_data["start_time"] <= pr_merged_time < b_data["end_time"]
+                if in_bucket:
                     b_data["pull_requests_merged"] += 1
                     break
 
@@ -231,7 +233,7 @@ def calculate_review_bottlenecks(db: Session, org_id: int) -> dict:
     ).all()
     repos = {r.id: r for r in db.scalars(select(Repository).where(Repository.id.in_(repo_ids))).all()}
 
-    open_prs = [pr for pr in prs if pr.state == "open" or pr.closed_at is None]
+    open_prs = [pr for pr in prs if pr.state == "open" or (pr.closed_at is None and pr.merged_at is None)]
     merged_prs = [pr for pr in prs if pr.merged_at is not None]
 
     merge_durations = []
@@ -323,6 +325,15 @@ def calculate_team_summary(db: Session, org: Organization) -> dict:
     metrics = db.scalars(
         select(RepositoryMetric).where(RepositoryMetric.repository_id.in_(repo_ids))
     ).all()
+
+    existing_repo_ids = {m.repository_id for m in metrics}
+    missing_repo_ids = [rid for rid in repo_ids if rid not in existing_repo_ids]
+    if missing_repo_ids:
+        from app.services.analytics import calculate_repository_metrics
+        missing_repos = db.scalars(select(Repository).where(Repository.id.in_(missing_repo_ids))).all()
+        for r in missing_repos:
+            metrics.append(calculate_repository_metrics(db, r))
+        db.commit()
 
     if metrics:
         avg_health = sum(m.health_score for m in metrics) / len(metrics)

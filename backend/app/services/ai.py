@@ -1,9 +1,12 @@
 import asyncio
 import json
 import logging
+import re
+import time
 from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet
@@ -23,10 +26,55 @@ from app.models import (
 )
 from app.schemas.schemas import AIChatResponse, GroundedCitation, ToolExecutionInfo
 from app.services.ai_tools import AVAILABLE_TOOL_DECLARATIONS, execute_tool
-from app.services.analytics import calculate_developer_metrics, language_distribution
+from app.services.analytics import calculate_developer_metrics, calculate_repository_metrics, language_distribution
 from app.services.retrieval import check_repository_access, get_repository_overview
 
 logger = logging.getLogger("repohub.ai")
+
+
+def _generate_gemini_text(
+    api_key: str,
+    preferred_model: str,
+    system_instruction: str,
+    contents: str,
+    temperature: float | None = None,
+) -> str | None:
+    """Call Gemini API trying configured model then resilient flash fallbacks."""
+    from google import genai
+
+    client = genai.Client(
+        api_key=api_key,
+        http_options=genai.types.HttpOptions(
+            timeout=15000,
+            retry_options=genai.types.HttpRetryOptions(attempts=2),
+        ),
+    )
+    candidates: list[str] = []
+    for m in (preferred_model, "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"):
+        if m and m not in candidates:
+            candidates.append(m)
+
+    config_kwargs: dict[str, Any] = {"system_instruction": system_instruction}
+    if temperature is not None:
+        config_kwargs["temperature"] = temperature
+
+    last_exc: Exception | None = None
+    for model_name in candidates:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                config=genai.types.GenerateContentConfig(**config_kwargs),
+                contents=contents,
+            )
+            if response and response.text:
+                return response.text
+        except Exception as exc:
+            last_exc = exc
+            logger.warning(f"Gemini model '{model_name}' failed ({exc}). Trying fallback if available.")
+
+    if last_exc:
+        raise last_exc
+    return None
 
 
 def analytics_context(db: Session, user: User) -> str:
@@ -52,17 +100,14 @@ def generate_insights(db: Session, user: User, question: str | None = None) -> s
     settings = get_settings()
     if settings.gemini_api_key:
         try:
-            from google import genai
-            client = genai.Client(api_key=settings.gemini_api_key)
-            response = client.models.generate_content(
-                model=settings.gemini_model,
-                config=genai.types.GenerateContentConfig(
-                    system_instruction="You are a precise engineering career analyst. Use only provided GitHub analytics."
-                ),
+            text = _generate_gemini_text(
+                api_key=settings.gemini_api_key,
+                preferred_model=settings.gemini_model,
+                system_instruction="You are a precise engineering career analyst. Use only provided GitHub analytics.",
                 contents=f"{context}\n\nQuestion: {prompt}",
             )
-            if response and response.text:
-                return response.text
+            if text:
+                return text
         except Exception as exc:
             logger.warning(f"Gemini API generation failed: {exc}")
             return f"AI insights generation currently unavailable ({exc}). Check your GEMINI_API_KEY in .env. Available context:\n{context}"
@@ -87,12 +132,13 @@ def create_pdf(title: str, insights: str, db: Session, user: User, repository: R
         ["Weekend activity", f"{developer.weekend_activity}%"],
     ]
 
-    if repository and repository.metric:
+    if repository:
+        repo_metric = repository.metric or calculate_repository_metrics(db, repository)
         rows.extend([
-            ["Repository Health Score", f"{repository.metric.health_score} / 100"],
-            ["Repository Activity Score", f"{repository.metric.activity_score} / 100"],
-            ["Repository Merge Rate", f"{round(repository.metric.merge_rate * 100, 1)}%"],
-            ["Issue Resolution Rate", f"{round(repository.metric.issue_resolution_rate * 100, 1)}%"],
+            ["Repository Health Score", f"{repo_metric.health_score} / 100"],
+            ["Repository Activity Score", f"{repo_metric.activity_score} / 100"],
+            ["Repository Merge Rate", f"{round(repo_metric.merge_rate, 1)}%"],
+            ["Issue Resolution Rate", f"{round(repo_metric.issue_resolution_rate, 1)}%"],
         ])
 
     table = Table(rows, colWidths=[250, 250])
@@ -105,8 +151,8 @@ def create_pdf(title: str, insights: str, db: Session, user: User, repository: R
 
     target_name = f"Repository: {repository.full_name}" if repository else f"Developer @{user.login}"
     story = [
-        Paragraph(title, styles["Title"]),
-        Paragraph(f"Prepared for {target_name} - {datetime.now().strftime('%Y-%m-%d')}", styles["Normal"]),
+        Paragraph(xml_escape(title), styles["Title"]),
+        Paragraph(f"Prepared for {xml_escape(target_name)} - {datetime.now().strftime('%Y-%m-%d')}", styles["Normal"]),
         Spacer(1, 18),
         table,
         Spacer(1, 18),
@@ -116,8 +162,7 @@ def create_pdf(title: str, insights: str, db: Session, user: User, repository: R
     for part in insights.split("\n"):
         p = part.strip()
         if p:
-            clean_p = p.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            story.append(Paragraph(clean_p, styles["BodyText"]))
+            story.append(Paragraph(xml_escape(p), styles["BodyText"]))
             story.append(Spacer(1, 4))
 
     document.build(story)
@@ -146,21 +191,28 @@ def _determine_tools_to_run(question: str, repo_id: int) -> list[tuple[str, dict
 
     # 2. History check
     if any(k in q for k in ["history", "changed", "commits", "commit", "recent", "who changed", "when"]):
+        sha_match = re.search(r"\b([0-9a-f]{7,40})\b", q)
+        if sha_match:
+            tools.append(("get_commit_details", {"repository_id": repo_id, "commit_sha": sha_match.group(1)}))
         tools.append(("get_commit_history", {"repository_id": repo_id, "limit": 10}))
 
     # 3. Pull requests
     if any(k in q for k in ["pr", "pull request", "review", "merged"]):
-        # Extract number if any
-        import re
-        pr_match = re.search(r"#?(\d+)", question)
-        if pr_match and "pr" in q:
+        pr_match = re.search(r"(?:pr|pull request)\s*#?(\d+)", q) or re.search(r"#(\d+)", question)
+        if pr_match:
             tools.append(("get_pull_request", {"repository_id": repo_id, "pr_number": int(pr_match.group(1))}))
 
-    # 4. Contributors
+    # 4. Issues
+    if "issue" in q:
+        iss_match = re.search(r"issue\s*#?(\d+)", q) or re.search(r"#(\d+)", question)
+        if iss_match:
+            tools.append(("get_issue", {"repository_id": repo_id, "issue_number": int(iss_match.group(1))}))
+
+    # 5. Contributors
     if any(k in q for k in ["contributor", "who works", "authors", "team"]):
         tools.append(("get_contributors", {"repository_id": repo_id, "limit": 10}))
 
-    # 5. Semantic code search
+    # 6. Semantic code search
     tools.append(("search_code", {"repository_id": repo_id, "query": question, "limit": 3}))
 
     return tools
@@ -220,9 +272,9 @@ async def chat_with_repository_assistant(
     if target_repo:
         tools_to_run = _determine_tools_to_run(question, target_repo.id)
         for t_name, t_args in tools_to_run:
-            start_t = asyncio.get_event_loop().time()
+            start_t = time.perf_counter()
             t_res, t_cits = await execute_tool(t_name, t_args, user.id, db, conversation_id=conversation.id)
-            duration = (asyncio.get_event_loop().time() - start_t) * 1000
+            duration = (time.perf_counter() - start_t) * 1000
 
             all_citations.extend(t_cits)
             tool_infos.append(ToolExecutionInfo(
@@ -248,18 +300,16 @@ Grounded Repository Tool Evidence:
     answer_text = ""
     if settings.gemini_api_key:
         try:
-            from google import genai
-            client = genai.Client(api_key=settings.gemini_api_key)
-            resp = client.models.generate_content(
-                model=settings.gemini_model,
-                config=genai.types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    temperature=0.2,
-                ),
-                contents=llm_prompt,
+            text = await asyncio.to_thread(
+                _generate_gemini_text,
+                settings.gemini_api_key,
+                settings.gemini_model,
+                SYSTEM_PROMPT,
+                llm_prompt,
+                0.2,
             )
-            if resp and resp.text:
-                answer_text = resp.text
+            if text:
+                answer_text = text
         except Exception as exc:
             logger.warning(f"Gemini LLM call failed ({exc}). Using deterministic grounded answer.")
 

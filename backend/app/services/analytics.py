@@ -157,7 +157,7 @@ def get_pr_turnaround_metrics(db: Session, repository_id: int) -> dict:
 
     merged_prs = [pr for pr in prs if pr.merged_at and pr.created_at]
     merge_hours = [
-        max(0.1, (pr.merged_at - pr.created_at).total_seconds() / 3600.0)
+        max(0.1, (_to_utc(pr.merged_at) - _to_utc(pr.created_at)).total_seconds() / 3600.0)
         for pr in merged_prs
     ]
 

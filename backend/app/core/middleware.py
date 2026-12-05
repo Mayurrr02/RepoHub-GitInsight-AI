@@ -67,12 +67,8 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
             latency_ms = round(duration * 1000, 2)
 
             if not skip_metrics:
-                normalized_path = path
-                if path.startswith("/api/v1/organizations/"):
-                    parts = path.split("/")
-                    if len(parts) >= 5:
-                        parts[4] = "{id}"
-                    normalized_path = "/".join(parts)
+                parts = path.split("/")
+                normalized_path = "/".join("{id}" if p.isdigit() else p for p in parts)
 
                 http_requests_total.labels(
                     method=method,
