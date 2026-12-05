@@ -51,8 +51,8 @@ def _parse_time(val: str | None) -> datetime | None:
 
 def process_webhook_payload(db: Session, event: str, payload: dict, delivery_id: str) -> None:
     """Process GitHub webhook event incrementally and idempotently."""
-    repo_data = payload.get("repository", {})
-    github_repo_id = repo_data.get("id")
+    repo_data = payload.get("repository") or {}
+    github_repo_id = repo_data.get("id") if isinstance(repo_data, dict) else None
     if not github_repo_id:
         return
 
@@ -66,9 +66,9 @@ def process_webhook_payload(db: Session, event: str, payload: dict, delivery_id:
 
     for repository in repositories:
         if event == "push":
-            ref = payload.get("ref", "")
+            ref = payload.get("ref") or ""
             head_commit_sha = payload.get("after")
-            commits = payload.get("commits", [])
+            commits = payload.get("commits") or []
 
             # Update Branch head if ref matches a branch
             if ref.startswith("refs/heads/"):
@@ -92,12 +92,14 @@ def process_webhook_payload(db: Session, event: str, payload: dict, delivery_id:
 
             # Ingest new commits incrementally
             for c in commits:
+                if not isinstance(c, dict):
+                    continue
                 sha = c.get("id")
                 if not sha:
                     continue
-                author_data = c.get("author", {})
-                committer_data = c.get("committer", {})
-                msg = c.get("message", "")
+                author_data = c.get("author") or {}
+                committer_data = c.get("committer") or {}
+                msg = c.get("message") or ""
                 timestamp = _parse_time(c.get("timestamp")) or datetime.now(timezone.utc)
 
                 existing_commit = db.scalar(
@@ -120,11 +122,11 @@ def process_webhook_payload(db: Session, event: str, payload: dict, delivery_id:
                     db.flush()
 
                     # Commit file changes
-                    for file_path in c.get("added", []):
+                    for file_path in (c.get("added") or []):
                         db.add(CommitFileChange(commit_id=commit_obj.id, repository_id=repository.id, file_path=file_path, status="added"))
-                    for file_path in c.get("modified", []):
+                    for file_path in (c.get("modified") or []):
                         db.add(CommitFileChange(commit_id=commit_obj.id, repository_id=repository.id, file_path=file_path, status="modified"))
-                    for file_path in c.get("removed", []):
+                    for file_path in (c.get("removed") or []):
                         db.add(CommitFileChange(commit_id=commit_obj.id, repository_id=repository.id, file_path=file_path, status="removed"))
 
             # Update sync cursor
@@ -134,7 +136,7 @@ def process_webhook_payload(db: Session, event: str, payload: dict, delivery_id:
                 cursor.last_sync_at = datetime.now(timezone.utc)
 
         elif event == "pull_request":
-            pr_data = payload.get("pull_request", {})
+            pr_data = payload.get("pull_request") or {}
             pr_github_id = pr_data.get("id")
             if not pr_github_id:
                 continue
@@ -154,15 +156,15 @@ def process_webhook_payload(db: Session, event: str, payload: dict, delivery_id:
                 "number": pr_data.get("number"),
                 "title": pr_data.get("title"),
                 "body": pr_data.get("body"),
-                "author_login": pr_data.get("user", {}).get("login"),
+                "author_login": (pr_data.get("user") or {}).get("login"),
                 "state": state,
                 "created_at": _parse_time(pr_data.get("created_at")) or datetime.now(timezone.utc),
                 "merged_at": _parse_time(pr_data.get("merged_at")),
                 "closed_at": _parse_time(pr_data.get("closed_at")),
-                "base_branch": pr_data.get("base", {}).get("ref"),
-                "head_branch": pr_data.get("head", {}).get("ref"),
-                "base_sha": pr_data.get("base", {}).get("sha"),
-                "head_sha": pr_data.get("head", {}).get("sha"),
+                "base_branch": (pr_data.get("base") or {}).get("ref"),
+                "head_branch": (pr_data.get("head") or {}).get("ref"),
+                "base_sha": (pr_data.get("base") or {}).get("sha"),
+                "head_sha": (pr_data.get("head") or {}).get("sha"),
                 "additions": pr_data.get("additions", 0),
                 "deletions": pr_data.get("deletions", 0),
                 "changed_files_count": pr_data.get("changed_files", 0),
@@ -176,7 +178,7 @@ def process_webhook_payload(db: Session, event: str, payload: dict, delivery_id:
                 db.add(PullRequest(repository_id=repository.id, github_id=pr_github_id, **values))
 
         elif event == "issues":
-            issue_data = payload.get("issue", {})
+            issue_data = payload.get("issue") or {}
             issue_github_id = issue_data.get("id")
             if not issue_github_id or "pull_request" in issue_data:
                 continue
@@ -192,7 +194,7 @@ def process_webhook_payload(db: Session, event: str, payload: dict, delivery_id:
                 "number": issue_data.get("number"),
                 "title": issue_data.get("title"),
                 "body": issue_data.get("body"),
-                "author_login": issue_data.get("user", {}).get("login"),
+                "author_login": (issue_data.get("user") or {}).get("login"),
                 "state": issue_data.get("state", "open"),
                 "created_at": _parse_time(issue_data.get("created_at")) or datetime.now(timezone.utc),
                 "closed_at": _parse_time(issue_data.get("closed_at")),
@@ -206,8 +208,8 @@ def process_webhook_payload(db: Session, event: str, payload: dict, delivery_id:
                 db.add(Issue(repository_id=repository.id, github_id=issue_github_id, **values))
 
         elif event == "issue_comment":
-            comment_data = payload.get("comment", {})
-            issue_data = payload.get("issue", {})
+            comment_data = payload.get("comment") or {}
+            issue_data = payload.get("issue") or {}
             comment_id = comment_data.get("id")
             issue_github_id = issue_data.get("id")
 
@@ -230,15 +232,15 @@ def process_webhook_payload(db: Session, event: str, payload: dict, delivery_id:
                             IssueComment(
                                 issue_id=issue_rec.id,
                                 github_id=comment_id,
-                                author_login=comment_data.get("user", {}).get("login"),
+                                author_login=(comment_data.get("user") or {}).get("login"),
                                 body=comment_data.get("body", ""),
                                 created_at=_parse_time(comment_data.get("created_at")) or datetime.now(timezone.utc),
                             )
                         )
 
         elif event == "pull_request_review":
-            review_data = payload.get("review", {})
-            pr_data = payload.get("pull_request", {})
+            review_data = payload.get("review") or {}
+            pr_data = payload.get("pull_request") or {}
             review_id = review_data.get("id")
             pr_github_id = pr_data.get("id")
 
@@ -264,7 +266,7 @@ def process_webhook_payload(db: Session, event: str, payload: dict, delivery_id:
                             Review(
                                 pull_request_id=pr_rec.id,
                                 github_id=review_id,
-                                reviewer_login=review_data.get("user", {}).get("login"),
+                                reviewer_login=(review_data.get("user") or {}).get("login"),
                                 state=review_data.get("state", "COMMENTED"),
                                 submitted_at=_parse_time(review_data.get("submitted_at")),
                                 body=review_data.get("body"),
@@ -311,9 +313,12 @@ async def github_webhook_receiver(
         logger.error(f"Failed to parse webhook JSON for delivery {x_github_delivery}: {exc}")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload")
 
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Webhook payload must be a JSON object")
+
     payload_hash = hashlib.sha256(body_bytes).hexdigest()
-    repo_data = payload.get("repository", {})
-    github_repo_id = repo_data.get("id")
+    repo_data = payload.get("repository") or {}
+    github_repo_id = repo_data.get("id") if isinstance(repo_data, dict) else None
 
     matched_repo_id = None
     if github_repo_id:
@@ -330,6 +335,7 @@ async def github_webhook_receiver(
     )
     db.add(delivery)
     db.commit()
+    delivery_pk = delivery.id
 
     # 5. Process Event
     try:
@@ -339,9 +345,13 @@ async def github_webhook_receiver(
         db.commit()
     except Exception as exc:
         logger.error(f"Error processing webhook {x_github_event}:{x_github_delivery}: {exc}")
-        delivery.status = "failed"
-        delivery.error = str(exc)
-        db.commit()
+        db.rollback()
+        failed_delivery = db.get(WebhookDelivery, delivery_pk)
+        if failed_delivery:
+            failed_delivery.status = "failed"
+            failed_delivery.error = str(exc)
+            db.commit()
+            delivery = failed_delivery
 
     return WebhookIngestOut(
         status="processed" if delivery.status == "processed" else "received",

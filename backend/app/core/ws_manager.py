@@ -117,8 +117,13 @@ class WebSocketManager:
     async def stop_background_task(self):
         if self._pubsub_task:
             self._pubsub_task.cancel()
+            try:
+                await self._pubsub_task
+            except asyncio.CancelledError:
+                pass
         if self._redis_client:
-            await self._redis_client.close()
+            close_fn = getattr(self._redis_client, "aclose", None) or self._redis_client.close
+            await close_fn()
 
 
 ws_manager = WebSocketManager()

@@ -56,6 +56,7 @@ def me_profile(user: User = Depends(current_user), db: Session = Depends(get_db)
 
     # Compute streak and review score
     dev_metric = calculate_developer_metrics(db, user.id)
+    db.commit()
 
     # GitHub account details & scopes
     gh_account = user.github_account
@@ -117,7 +118,12 @@ def create_api_key(
     key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
 
     expires_at = None
-    if body.expires_in_days and body.expires_in_days > 0:
+    if body.expires_in_days is not None:
+        if body.expires_in_days <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="expires_in_days must be a positive integer.",
+            )
         expires_at = datetime.now(timezone.utc) + timedelta(days=body.expires_in_days)
 
     api_key = ApiKey(

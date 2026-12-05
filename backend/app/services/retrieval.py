@@ -175,20 +175,30 @@ def get_file_content_bounded(
     path: str,
     start_line: int = 1,
     end_line: int = 100,
+    revision: str | None = None,
 ) -> dict[str, Any]:
     """Retrieve bounded line range of a specific file from stored code chunks."""
     repo = check_repository_access(db, repository_id, user_id)
 
-    # Sanitize path
-    clean_path = path.strip().lstrip("/")
-    if ".." in clean_path:
+    # Sanitize path and block traversal
+    clean_path = path.strip().replace("\\", "/").lstrip("/")
+    if not clean_path or "\x00" in clean_path or ".." in clean_path.split("/"):
         raise ValueError("Invalid file path: path traversal is not permitted")
 
-    chunks = db.scalars(
-        select(CodeChunk)
-        .where(CodeChunk.repository_id == repo.id, CodeChunk.file_path == clean_path)
-        .order_by(CodeChunk.start_line.asc())
-    ).all()
+    base_stmt = select(CodeChunk).where(CodeChunk.repository_id == repo.id, CodeChunk.file_path == clean_path)
+    if revision:
+        chunks = db.scalars(
+            base_stmt.where(CodeChunk.commit_sha == revision).order_by(CodeChunk.start_line.asc())
+        ).all()
+    else:
+        cursor = db.scalar(select(RepositorySyncCursor).where(RepositorySyncCursor.repository_id == repo.id))
+        chunks = []
+        if cursor and cursor.indexed_commit_sha:
+            chunks = db.scalars(
+                base_stmt.where(CodeChunk.commit_sha == cursor.indexed_commit_sha).order_by(CodeChunk.start_line.asc())
+            ).all()
+        if not chunks:
+            chunks = db.scalars(base_stmt.order_by(CodeChunk.start_line.asc())).all()
 
     if not chunks:
         return {
@@ -211,7 +221,7 @@ def get_file_content_bounded(
 
     max_line = max(file_lines.keys())
     s_line = max(1, start_line)
-    e_line = min(max_line, end_line if end_line > 0 else s_line + 100)
+    e_line = min(max_line, max(s_line, end_line) if end_line > 0 else s_line + 100)
 
     selected_lines = [
         f"{ln:4d} | {file_lines.get(ln, '')}" for ln in range(s_line, e_line + 1)
@@ -220,6 +230,7 @@ def get_file_content_bounded(
     return {
         "file_path": clean_path,
         "found": True,
+        "commit_sha": chunks[0].commit_sha,
         "start_line": s_line,
         "end_line": e_line,
         "total_lines": max_line,

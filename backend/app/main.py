@@ -2,6 +2,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -78,17 +79,15 @@ app.add_middleware(
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     req_id = getattr(request.state, "request_id", "-")
-    origin = request.headers.get("origin", "*")
+    origin = request.headers.get("origin")
+    headers = {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true"} if origin and origin != "null" else {}
     return JSONResponse(
         status_code=422,
         content={
-            "detail": exc.errors(),
+            "detail": jsonable_encoder(exc.errors()),
             "request_id": req_id,
         },
-        headers={
-            "Access-Control-Allow-Origin": origin if origin != "null" else "*",
-            "Access-Control-Allow-Credentials": "true",
-        }
+        headers=headers,
     )
 
 
@@ -96,14 +95,12 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 async def unhandled_exception(request: Request, exc: Exception):
     req_id = getattr(request.state, "request_id", "-")
     logger.exception("Unhandled server exception", exc_info=exc, extra={"request_id": req_id})
-    origin = request.headers.get("origin", "*")
+    origin = request.headers.get("origin")
+    headers = {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true"} if origin and origin != "null" else {}
     return JSONResponse(
         status_code=500,
         content={"detail": "Internal server error", "request_id": req_id},
-        headers={
-            "Access-Control-Allow-Origin": origin if origin != "null" else "*",
-            "Access-Control-Allow-Credentials": "true",
-        }
+        headers=headers,
     )
 
 

@@ -30,7 +30,7 @@ export function OverviewPage() {
   const devQuery = useQuery({ queryKey: ['developer'], queryFn: getDeveloper });
   const historyQuery = useQuery({
     queryKey: ['history', timeframe],
-    queryFn: () => getHistory(),
+    queryFn: () => getHistory(Number(timeframe)),
   });
   const repoMetricsQuery = useQuery({ queryKey: ['repo-metrics'], queryFn: getRepoMetrics });
   const reposQuery = useQuery({ queryKey: ['repositories'], queryFn: getRepositories });

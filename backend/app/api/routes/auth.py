@@ -1,4 +1,5 @@
 from urllib.parse import urlencode
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
@@ -12,8 +13,7 @@ from app.services.github import exchange_code, fetch_user
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
-@router.api_route("/github/login", methods=["GET", "POST"], summary="Start GitHub OAuth login")
-def github_login(request: Request):
+def _github_login_response(request: Request):
     s = get_settings()
     if not s.github_client_id:
         raise HTTPException(
@@ -50,15 +50,44 @@ def github_login(request: Request):
 
     return {"authorization_url": auth_url}
 
+
+@router.get("/github/login", summary="Start GitHub OAuth login (GET)")
+def github_login_get(request: Request):
+    return _github_login_response(request)
+
+
+@router.post("/github/login", summary="Start GitHub OAuth login (POST)")
+def github_login_post(request: Request):
+    return _github_login_response(request)
+
 @router.get("/github/callback", include_in_schema=False)
-async def github_callback(code: str, request: Request, db: Session = Depends(get_db)):
-    token_data = await exchange_code(code)
+async def github_callback(
+    request: Request,
+    code: str | None = None,
+    error: str | None = None,
+    error_description: str | None = None,
+    db: Session = Depends(get_db),
+):
+    if error:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, error_description or error)
+    if not code:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Missing authorization code")
+
+    try:
+        token_data = await exchange_code(code)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Failed to exchange GitHub OAuth code: {exc}") from exc
+
     access_token = token_data.get("access_token")
     if not access_token:
         error_desc = token_data.get("error_description") or token_data.get("error") or "GitHub did not return an access token"
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, error_desc)
 
-    profile = await fetch_user(access_token)
+    try:
+        profile = await fetch_user(access_token)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Failed to fetch GitHub user profile: {exc}") from exc
+
     user = db.query(User).filter(User.github_id == profile["id"]).first()
     if not user:
         user = User(github_id=profile["id"], login=profile["login"], name=profile.get("name"), avatar_url=profile.get("avatar_url"))
@@ -76,7 +105,7 @@ async def github_callback(code: str, request: Request, db: Session = Depends(get
 
     params = urlencode({"access_token": create_access_token(user.id), "refresh_token": create_refresh_token(user.id)})
 
-    frontend_url = get_settings().frontend_url
+    frontend_url = (get_settings().frontend_url or "").rstrip("/")
     if not frontend_url or frontend_url == "http://localhost:5173":
         base_url = str(request.base_url).rstrip("/")
         if "onrender.com" in base_url:
@@ -86,8 +115,10 @@ async def github_callback(code: str, request: Request, db: Session = Depends(get
 
 
 @router.post("/refresh", response_model=TokenPair)
-def refresh(body: RefreshRequest):
+def refresh(body: RefreshRequest, db: Session = Depends(get_db)):
     user_id = decode_token(body.refresh_token, "refresh")
+    if not db.get(User, user_id):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return TokenPair(access_token=create_access_token(user_id), refresh_token=create_refresh_token(user_id))
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

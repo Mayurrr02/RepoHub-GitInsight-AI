@@ -2,7 +2,7 @@ def test_root_endpoint(client):
     resp = client.get("/")
     assert resp.status_code == 200
     data = resp.json()
-    assert data["name"] == "RepoHub Enterprise API"
+    assert data["name"] == "RepoHub Analytics API"
     assert data["status"] == "online"
     assert data["docs"] == "/docs"
 

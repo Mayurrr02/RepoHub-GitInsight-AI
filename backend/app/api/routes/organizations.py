@@ -107,7 +107,12 @@ def add_member(
     user: User = Depends(current_user),
     db: Session = Depends(get_db)
 ):
-    org, _ = org_and_role
+    org, caller_role = org_and_role
+    if body.role == OrgRole.OWNER.value and caller_role != OrgRole.OWNER.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only organization owners can assign the 'owner' role."
+        )
     target_user = None
     if body.user_id:
         target_user = db.get(User, body.user_id)
@@ -134,7 +139,12 @@ def update_member(
     user: User = Depends(current_user),
     db: Session = Depends(get_db)
 ):
-    org, _ = org_and_role
+    org, caller_role = org_and_role
+    if body.role == OrgRole.OWNER.value and caller_role != OrgRole.OWNER.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only organization owners can assign the 'owner' role."
+        )
     ip = request.client.host if request.client else None
     return update_member_role(db, org, user_id, body.role, user_id=user.id, ip_address=ip)
 
@@ -173,7 +183,9 @@ def link_repository(
     db: Session = Depends(get_db)
 ):
     org, _ = org_and_role
-    repo = db.get(Repository, repo_id)
+    repo = db.scalar(
+        select(Repository).where(Repository.id == repo_id, Repository.user_id == user.id)
+    )
     if not repo:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Repository not found")
 
