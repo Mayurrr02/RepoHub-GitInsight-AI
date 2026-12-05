@@ -1,6 +1,6 @@
 import enum
 from datetime import datetime
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Float, Boolean, false, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Float, Boolean, false, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
@@ -15,7 +15,7 @@ class OrgRole(str, enum.Enum):
 class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
-    github_id: Mapped[int] = mapped_column(Integer, unique=True, index=True)
+    github_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True)
     login: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     name: Mapped[str | None] = mapped_column(String(255))
     avatar_url: Mapped[str | None] = mapped_column(String(2048))
@@ -83,7 +83,7 @@ class Repository(Base):
     __table_args__ = (UniqueConstraint("user_id", "github_id", name="uq_repository_user_github"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    github_id: Mapped[int] = mapped_column(Integer)
+    github_id: Mapped[int] = mapped_column(BigInteger)
     name: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(512))
     html_url: Mapped[str] = mapped_column(String(2048))
@@ -174,7 +174,7 @@ class PullRequest(Base):
     __table_args__ = (UniqueConstraint("repository_id", "github_id", name="uq_pr_repository_github"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     repository_id: Mapped[int] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
-    github_id: Mapped[int] = mapped_column(Integer)
+    github_id: Mapped[int] = mapped_column(BigInteger)
     number: Mapped[int] = mapped_column(Integer)
     author_login: Mapped[str | None] = mapped_column(String(255))
     state: Mapped[str] = mapped_column(String(32))
@@ -219,7 +219,7 @@ class Issue(Base):
     __table_args__ = (UniqueConstraint("repository_id", "github_id", name="uq_issue_repository_github"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     repository_id: Mapped[int] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
-    github_id: Mapped[int] = mapped_column(Integer)
+    github_id: Mapped[int] = mapped_column(BigInteger)
     state: Mapped[str] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -241,7 +241,7 @@ class IssueComment(Base):
     __table_args__ = (UniqueConstraint("issue_id", "github_id", name="uq_issue_comment_github"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     issue_id: Mapped[int] = mapped_column(ForeignKey("issues.id", ondelete="CASCADE"), index=True)
-    github_id: Mapped[int] = mapped_column(Integer)
+    github_id: Mapped[int] = mapped_column(BigInteger)
     author_login: Mapped[str | None] = mapped_column(String(255))
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -254,7 +254,7 @@ class Review(Base):
     __table_args__ = (UniqueConstraint("pull_request_id", "github_id", name="uq_review_pr_github"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     pull_request_id: Mapped[int] = mapped_column(ForeignKey("pull_requests.id", ondelete="CASCADE"), index=True)
-    github_id: Mapped[int] = mapped_column(Integer)
+    github_id: Mapped[int] = mapped_column(BigInteger)
     reviewer_login: Mapped[str | None] = mapped_column(String(255))
     state: Mapped[str] = mapped_column(String(32))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -273,7 +273,7 @@ class ReviewComment(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     review_id: Mapped[int | None] = mapped_column(ForeignKey("reviews.id", ondelete="CASCADE"), index=True)
     pull_request_id: Mapped[int] = mapped_column(ForeignKey("pull_requests.id", ondelete="CASCADE"), index=True)
-    github_id: Mapped[int] = mapped_column(Integer)
+    github_id: Mapped[int] = mapped_column(BigInteger)
     path: Mapped[str | None] = mapped_column(String(1024))
     line: Mapped[int | None] = mapped_column(Integer)
     commit_sha: Mapped[str | None] = mapped_column(String(64))
@@ -290,7 +290,7 @@ class Release(Base):
     __table_args__ = (UniqueConstraint("repository_id", "github_id", name="uq_release_repository_github"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     repository_id: Mapped[int] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
-    github_id: Mapped[int] = mapped_column(Integer)
+    github_id: Mapped[int] = mapped_column(BigInteger)
     name: Mapped[str | None] = mapped_column(String(255))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -302,7 +302,7 @@ class Contributor(Base):
     __table_args__ = (UniqueConstraint("repository_id", "github_id", name="uq_contributor_repository_github"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     repository_id: Mapped[int] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
-    github_id: Mapped[int] = mapped_column(Integer)
+    github_id: Mapped[int] = mapped_column(BigInteger)
     login: Mapped[str] = mapped_column(String(255))
     contributions: Mapped[int] = mapped_column(Integer, default=0)
 
