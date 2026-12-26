@@ -1,4 +1,5 @@
 import { api } from './client';
+import { useSyncStore } from '../store/sync';
 
 export type Repository = {
   id: number;
@@ -65,9 +66,38 @@ export type RepositoryDetail = {
   recent_commits: CommitSummary[];
 };
 
+export type SyncQueued = {
+  job_id: number;
+  status: string;
+  progress?: number;
+  step?: string | null;
+};
+
+export type SyncJobStatus = {
+  job_id: number;
+  status: 'idle' | 'queued' | 'running' | 'completed' | 'partial' | 'failed';
+  progress: number;
+  step: string | null;
+  total_repos: number;
+  processed_repos: number;
+  error: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+};
+
 export const getRepositories = () => api.get<Repository[]>('/repositories').then(r => r.data);
 export const getRepositoryDetail = (id: number) => api.get<RepositoryDetail>(`/repositories/${id}`).then(r => r.data);
-export const syncRepositories = () => api.post('/repositories/sync').then(r => r.data);
+export const syncRepositories = async () => {
+  const data = await api.post<SyncQueued>('/repositories/sync').then(r => r.data);
+  if (data?.job_id) {
+    useSyncStore.getState().startJob(data.job_id);
+  }
+  return data;
+};
+export const getSyncJobStatus = (jobId: number) =>
+  api.get<SyncJobStatus>(`/repositories/sync/${jobId}`).then(r => r.data);
+export const getLatestSyncJob = () =>
+  api.get<SyncJobStatus>('/repositories/sync/latest').then(r => r.data);
 export const getMe = () => api.get<{ login: string; name: string | null; avatar_url: string | null }>('/users/me').then(r => r.data);
 
 

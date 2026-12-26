@@ -25,6 +25,7 @@ It includes an AI Assistant powered by Google Gemini and OpenAI for engineering 
 - Live repository sync progress stream (0–100%) with step-by-step UI toast updates
 - Real-time notification push over WebSockets powered by Redis Pub/Sub
 - Connection status badge with auto-reconnection and heartbeat ping/pong
+- Automatic repository refresh after GitHub push, pull request, review, issue, and comment events
 
 ### 🤖 AI Engineering Intelligence & PDF Reports
 - Analytics-grounded AI chat assistant powered by Gemini / OpenAI
@@ -130,6 +131,7 @@ flowchart TB
 - 🚀 [Docker & Self-Hosted Deployment Guide](docs/DEPLOYMENT_GUIDE.md)
 - 📈 [Scaling & High-Availability Guide](docs/SCALING_GUIDE.md)
 - 💻 [Developer Handbook](docs/DEVELOPER_HANDBOOK.md)
+- 🔔 [Automatic GitHub Webhook Setup](docs/GITHUB_WEBHOOK_SETUP.md)
 
 ---
 

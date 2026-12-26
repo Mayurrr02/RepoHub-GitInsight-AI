@@ -1,0 +1,778 @@
+{
+  "timestamp_utc": "2026-12-18T05:54:41.688140+00:00",
+  "live_enabled": true,
+  "total_duration_ms": 105205.26,
+  "overall_score_pct": 60.9,
+  "regression_gate": "PASS",
+  "totals": {
+    "total_cases": 32,
+    "passed": 13,
+    "warned": 9,
+    "failed": 10,
+    "skipped": 0,
+    "critical_or_regression_failures": 1
+  },
+  "suites": [
+    {
+      "suite": "backend_tests",
+      "description": "Existing backend test suite execution and database migration reversibility",
+      "duration_ms": 7824.46,
+      "passed": 2,
+      "failed": 0,
+      "warned": 0,
+      "skipped": 0,
+      "score_pct": 100.0,
+      "cases": [
+        {
+          "case_id": "BT-01",
+          "suite": "backend_tests",
+          "title": "Backend pytest unit & integration suite",
+          "status": "pass",
+          "score": 1.0,
+          "severity": "critical",
+          "category": "regression",
+          "duration_ms": 5775.16,
+          "metrics": {
+            "passed": 48,
+            "failed": 0,
+            "skipped": 0,
+            "warnings": 2,
+            "returncode": 0
+          },
+          "details": "Pytest executed 48 tests: 48 passed, 0 failed, 2 warnings.",
+          "evidence": [
+            "",
+            "=============================== warnings summary ===============================",
+            ".venv/lib/python3.12/site-packages/starlette/testclient.py:40",
+            "  /Users/apple/Documents/ALL/Codex/2026-08-04/phase-1-foundation-github-integration-mvp/backend/.venv/lib/python3.12/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.",
+            "    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]",
+            "",
+            ".venv/lib/python3.12/site-packages/reportlab/lib/rl_safe_eval.py:12",
+            "  /Users/apple/Documents/ALL/Codex/2026-08-04/phase-1-foundation-github-integration-mvp/backend/.venv/lib/python3.12/site-packages/reportlab/lib/rl_safe_eval.py:12: DeprecationWarning: ast.NameConstant is deprecated and will be removed in Python 3.14; use ast.Constant instead",
+            "    haveNameConstant = hasattr(ast,'NameConstant')",
+            "",
+            "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html",
+            "======================== 48 passed, 2 warnings in 4.66s ========================"
+          ]
+        },
+        {
+          "case_id": "BT-02",
+          "suite": "backend_tests",
+          "title": "Alembic 001->007 full upgrade/downgrade cycle",
+          "status": "pass",
+          "score": 1.0,
+          "severity": "high",
+          "category": "regression",
+          "duration_ms": 2049.24,
+          "metrics": {
+            "steps_verified": 4
+          },
+          "details": "All 7 Alembic revisions upgraded cleanly to head, downgraded -1, re-upgraded, and rolled back to base.",
+          "evidence": [
+            "upgrade head: rc=0",
+            "downgrade -1: rc=0",
+            "re-upgrade head: rc=0",
+            "downgrade base: rc=0"
+          ]
+        }
+      ]
+    },
+    {
+      "suite": "frontend",
+      "description": "Frontend TypeScript compilation, API/WebSocket contract alignment, UI wiring, and test coverage",
+      "duration_ms": 5265.75,
+      "passed": 2,
+      "failed": 3,
+      "warned": 1,
+      "skipped": 0,
+      "score_pct": 40.0,
+      "cases": [
+        {
+          "case_id": "FE-01",
+          "suite": "frontend",
+          "title": "Vite + tsc production bundle build",
+          "status": "pass",
+          "score": 1.0,
+          "severity": "critical",
+          "category": "regression",
+          "duration_ms": 3548.61,
+          "metrics": {
+            "returncode": 0,
+            "js_bundle_kb": 475.08
+          },
+          "details": "Vite + `tsc -b` production build succeeded (JS bundle 475.08 kB).",
+          "evidence": [
+            "rendering chunks...",
+            "computing gzip size...",
+            "dist/index.html                   1.16 kB \u2502 gzip:   0.64 kB",
+            "dist/assets/index-DmoUj3SU.css   60.67 kB \u2502 gzip:   9.61 kB",
+            "dist/assets/index-CdoIlKav.js   475.08 kB \u2502 gzip: 130.41 kB",
+            "\u2713 built in 1.21s"
+          ]
+        },
+        {
+          "case_id": "FE-02",
+          "suite": "frontend",
+          "title": "Strict `tsc -b --noEmit` & clean config check",
+          "status": "fail",
+          "score": 0.0,
+          "severity": "medium",
+          "category": "quality",
+          "duration_ms": 945.04,
+          "metrics": {
+            "returncode": 1,
+            "stray_emitted_files": [
+              "vite.config.js",
+              "vite.config.d.ts"
+            ]
+          },
+          "details": "`npx tsc -b --noEmit` fails with TS6310 because `tsconfig.node.json` lacks `noEmit` / project ref emit alignment, and `tsc -b` writes compiled `vite.config.js` / `vite.config.d.ts` into `frontend/`.",
+          "evidence": [
+            "tsconfig.json(1,361): error TS6310: Referenced project '/Users/apple/Documents/ALL/Codex/2026-08-04/phase-1-foundation-github-integration-mvp/frontend/tsconfig.node.json' may not disable emit.",
+            "Stray emitted files: ['vite.config.js', 'vite.config.d.ts']"
+          ]
+        },
+        {
+          "case_id": "FE-03",
+          "suite": "frontend",
+          "title": "Frontend API client vs FastAPI OpenAPI route parity",
+          "status": "pass",
+          "score": 1.0,
+          "severity": "high",
+          "category": "contract",
+          "duration_ms": 769.78,
+          "metrics": {
+            "checked_calls": 33,
+            "matched": 33,
+            "missing": 0
+          },
+          "details": "33/33 frontend API calls match registered FastAPI routes.",
+          "evidence": [
+            "Verified 33 API client route contracts."
+          ]
+        },
+        {
+          "case_id": "FE-04",
+          "suite": "frontend",
+          "title": "WebSocket `repository_updated` React Query key alignment",
+          "status": "fail",
+          "score": 0.15,
+          "severity": "high",
+          "category": "contract",
+          "duration_ms": 1.05,
+          "metrics": {
+            "invalidated_keys": [
+              "repositories",
+              "repo-metrics",
+              "developer",
+              "history",
+              "team-overview",
+              "rankings",
+              "repository",
+              "repository-intelligence"
+            ],
+            "orphaned_keys": [
+              "repository",
+              "repository-intelligence"
+            ],
+            "missing_active_keys": [
+              "repository-detail",
+              "productivity",
+              "bottlenecks",
+              "user-profile"
+            ]
+          },
+          "details": "RealtimeSyncToast `repository_updated` invalidates unused keys ['repository', 'repository-intelligence'] while missing active page query keys ['repository-detail', 'productivity', 'bottlenecks', 'user-profile'] (e.g., RepositoriesPage uses `repository-detail`).",
+          "evidence": [
+            "Active page keys: ['api-keys', 'audit-logs', 'bottlenecks', 'conversations', 'developer', 'history', 'me', 'org-members', 'org-repos', 'organization', 'organizations', 'productivity', 'rankings', 'repo-metrics', 'repositories', 'repository-detail', 'team-overview', 'user-profile', 'user-repos']",
+            "Orphaned invalidations: ['repository', 'repository-intelligence']"
+          ]
+        },
+        {
+          "case_id": "FE-05",
+          "suite": "frontend",
+          "title": "Frontend route, status badge & filter wiring",
+          "status": "warn",
+          "score": 0.25,
+          "severity": "medium",
+          "category": "quality",
+          "duration_ms": 0.22,
+          "metrics": {
+            "ux_wiring_gaps": 3
+          },
+          "details": "Sidebar `GitHub Connection` badge renders static `Live` instead of real WebSocket/GitHub connection state.; ActivityPage filter state (`all|commits|prs|issues`) updates buttons only and does not filter rendered events.; LiveNotificationBell only handles `sync_completed` and ignores `repository_updated` / `sync_failed` / backend Notification records.",
+          "evidence": [
+            "Sidebar `GitHub Connection` badge renders static `Live` instead of real WebSocket/GitHub connection state.",
+            "ActivityPage filter state (`all|commits|prs|issues`) updates buttons only and does not filter rendered events.",
+            "LiveNotificationBell only handles `sync_completed` and ignores `repository_updated` / `sync_failed` / backend Notification records."
+          ]
+        },
+        {
+          "case_id": "FE-06",
+          "suite": "frontend",
+          "title": "Frontend automated test coverage presence",
+          "status": "fail",
+          "score": 0.0,
+          "severity": "medium",
+          "category": "quality",
+          "duration_ms": 0.97,
+          "metrics": {
+            "frontend_test_files": 0,
+            "has_test_script": false
+          },
+          "details": "Zero frontend unit/component/E2E test files (`*.test.*` / `*.spec.*`) and no `test` script in package.json.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "suite": "ai_retrieval",
+      "description": "Code indexing, AST/regex structural parsing, embeddings, and hybrid retrieval quality",
+      "duration_ms": 559.25,
+      "passed": 1,
+      "failed": 2,
+      "warned": 3,
+      "skipped": 0,
+      "score_pct": 49.3,
+      "cases": [
+        {
+          "case_id": "IDX-01",
+          "suite": "ai_retrieval",
+          "title": "Python AST & TypeScript regex chunking fidelity",
+          "status": "warn",
+          "score": 0.7,
+          "severity": "medium",
+          "category": "quality",
+          "duration_ms": 66.91,
+          "metrics": {
+            "symbol_recall": 1.0,
+            "py_chunks": 4,
+            "ts_chunks": 4,
+            "boundary_or_coverage_issues": 2
+          },
+          "details": "Python AST chunker drops top-level imports (line 2) and module constants (line 5).; TypeScript regex chunker drops leading imports (line 1).",
+          "evidence": [
+            "Python AST chunker drops top-level imports (line 2) and module constants (line 5).",
+            "TypeScript regex chunker drops leading imports (line 1)."
+          ]
+        },
+        {
+          "case_id": "IDX-02",
+          "suite": "ai_retrieval",
+          "title": "Secret/binary filtering & 50-file tree cap behavior",
+          "status": "warn",
+          "score": 0.3,
+          "severity": "medium",
+          "category": "quality",
+          "duration_ms": 180.43,
+          "metrics": {
+            "indexed_files": 50,
+            "src_auth_indexed_when_55_docs": false,
+            "binary_chunks_indexed": 1
+          },
+          "details": "50-file naive slice `candidate_files[:50]` skipped `src/auth.py` because `docs/doc_*.md` sorted earlier.; `is_binary()` helper in `code_indexer.py` is never called during indexing; null-byte content was indexed.",
+          "evidence": [
+            "50-file naive slice `candidate_files[:50]` skipped `src/auth.py` because `docs/doc_*.md` sorted earlier.",
+            "`is_binary()` helper in `code_indexer.py` is never called during indexing; null-byte content was indexed."
+          ]
+        },
+        {
+          "case_id": "IDX-03",
+          "suite": "ai_retrieval",
+          "title": "Empty-tree destructive re-indexing guard",
+          "status": "fail",
+          "score": 0.0,
+          "severity": "high",
+          "category": "quality",
+          "duration_ms": 84.62,
+          "metrics": {
+            "remaining_chunks_after_empty_tree": 0
+          },
+          "details": "Transient empty `fetch_repository_tree()` response wipes all existing CodeChunk/CodeSymbol rows for that commit_sha before verifying tree availability.",
+          "evidence": []
+        },
+        {
+          "case_id": "RET-01",
+          "suite": "ai_retrieval",
+          "title": "Hybrid semantic + lexical retrieval benchmark (Recall@1/3, MRR)",
+          "status": "pass",
+          "score": 0.96,
+          "severity": "high",
+          "category": "quality",
+          "duration_ms": 90.95,
+          "metrics": {
+            "queries": 10,
+            "recall_at_1": 0.9,
+            "recall_at_3": 1.0,
+            "mrr": 0.95
+          },
+          "details": "Hybrid retrieval (offline pseudo-embedding + lexical): Recall@1=0.9, Recall@3=1.0, MRR=0.95.",
+          "evidence": [
+            "All 10 benchmark retrieval queries matched expected files within top-3."
+          ]
+        },
+        {
+          "case_id": "RET-02",
+          "suite": "ai_retrieval",
+          "title": "Bounded file line reconstruction fidelity",
+          "status": "fail",
+          "score": 0.5,
+          "severity": "medium",
+          "category": "quality",
+          "duration_ms": 75.15,
+          "metrics": {
+            "has_imports": false,
+            "has_func": true
+          },
+          "details": "`get_file_content_bounded` reconstructs files only from stored AST chunks, leaving lines 1-5 (`import os`, `API_VERSION`) blank.",
+          "evidence": [
+            "   1 | ",
+            "   2 | ",
+            "   3 | ",
+            "   4 | ",
+            "   5 | ",
+            "   6 | def greet(name: str) -> str:",
+            "   7 |     return f\"hi {name}\""
+          ]
+        },
+        {
+          "case_id": "RET-03",
+          "suite": "ai_retrieval",
+          "title": "Offline vs live embedding dimension compatibility",
+          "status": "warn",
+          "score": 0.5,
+          "severity": "high",
+          "category": "quality",
+          "duration_ms": 61.15,
+          "metrics": {
+            "fallback_dim": 64,
+            "live_gemini_dim": 3072,
+            "similarity": 0.0
+          },
+          "details": "Embedding dimension mismatch: offline fallback generates 64-d vectors while live `gemini-embedding-001` generates 3072-d vectors, and `CodeChunk.embedding` caches by content_hash without storing provider/dimension; mixed environments silently yield cosine_similarity=0.0.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "suite": "ai_assistant",
+      "description": "AI Repository Assistant tool routing, grounding, conversation memory, safety, and live LLM checks",
+      "duration_ms": 73582.72,
+      "passed": 1,
+      "failed": 2,
+      "warned": 2,
+      "skipped": 0,
+      "score_pct": 62.7,
+      "cases": [
+        {
+          "case_id": "AI-01",
+          "suite": "ai_assistant",
+          "title": "Tool routing coverage & unreachable tool detection",
+          "status": "fail",
+          "score": 0.714,
+          "severity": "high",
+          "category": "quality",
+          "duration_ms": 68.59,
+          "metrics": {
+            "intents_tested": 7,
+            "intents_matched": 5,
+            "routing_accuracy": 0.714,
+            "unreachable_declared_tools": [
+              "get_file_content",
+              "get_related_symbols"
+            ]
+          },
+          "details": "Heuristic router matched 5/7 intents. Unreachable declared tools (never invoked by orchestrator): ['get_file_content', 'get_related_symbols'].",
+          "evidence": [
+            "Prompt 'Show lines 1 to 20 of file app/auth.py...' expected ['get_file_content'] but selected ['search_code']",
+            "Prompt 'Find symbol definitions related to verify_...' expected ['get_related_symbols'] but selected ['search_code']",
+            "Declared tools (9): ['get_commit_details', 'get_commit_history', 'get_contributors', 'get_file_content', 'get_issue', 'get_pull_request', 'get_related_symbols', 'get_repository_overview', 'search_code']"
+          ]
+        },
+        {
+          "case_id": "AI-02",
+          "suite": "ai_assistant",
+          "title": "9-tool registry execution, citations & AIToolLog audit",
+          "status": "pass",
+          "score": 1.0,
+          "severity": "critical",
+          "category": "regression",
+          "duration_ms": 103.42,
+          "metrics": {
+            "tools_declared": 9,
+            "tools_succeeded": 9,
+            "audit_logs_recorded": 9,
+            "citations_emitted": 8
+          },
+          "details": "9/9 AI tools executed cleanly, emitting 8 citations and 9 AIToolLog rows.",
+          "evidence": [
+            "All 9 tools verified end-to-end with audit logging."
+          ]
+        },
+        {
+          "case_id": "AI-03",
+          "suite": "ai_assistant",
+          "title": "Multi-turn conversation memory & revision scoping",
+          "status": "fail",
+          "score": 0.0,
+          "severity": "high",
+          "category": "quality",
+          "duration_ms": 100.87,
+          "metrics": {
+            "conversation_id": 1,
+            "multiturn_history_injected": false,
+            "revision_scoping_honored": false
+          },
+          "details": "Follow-up turn in same conversation_id does NOT include prior AIMessage history in LLM prompt.; `revision='rev-old-001'` passed to chat_with_repository_assistant is ignored; search_code scanned all revisions instead of scoping to `rev-old-001`.",
+          "evidence": [
+            "Follow-up turn in same conversation_id does NOT include prior AIMessage history in LLM prompt.",
+            "`revision='rev-old-001'` passed to chat_with_repository_assistant is ignored; search_code scanned all revisions instead of scoping to `rev-old-001`."
+          ]
+        },
+        {
+          "case_id": "AI-04",
+          "suite": "ai_assistant",
+          "title": "Citation validity & prompt injection guardrails",
+          "status": "warn",
+          "score": 0.67,
+          "severity": "medium",
+          "category": "security",
+          "duration_ms": 86.61,
+          "metrics": {
+            "citations_count": 3,
+            "invalid_citations": 0,
+            "system_prompt_injection_guard": false
+          },
+          "details": "SYSTEM_PROMPT lacks explicit prompt-injection defense instructing the model to treat repo code/commits as untrusted data.",
+          "evidence": [
+            "SYSTEM_PROMPT lacks explicit prompt-injection defense instructing the model to treat repo code/commits as untrusted data."
+          ]
+        },
+        {
+          "case_id": "AI-05",
+          "suite": "ai_assistant",
+          "title": "Live Gemini end-to-end grounded chat & PDF report",
+          "status": "warn",
+          "score": 0.75,
+          "severity": "high",
+          "category": "live",
+          "duration_ms": 73223.16,
+          "metrics": {
+            "configured_model": "gemini-3.5-flash",
+            "chat_latency_ms": 39548.5,
+            "report_latency_ms": 33028.0,
+            "cites_file": true,
+            "mentions_hs256_or_symbol": true,
+            "pdf_ok": true
+          },
+          "details": "Live AI chat responded in 39548.5ms (model=gemini-3.5-flash), cited `app/auth.py`=True, PDF generated=True. High latency due to primary model 504 timeout before fallback!",
+          "evidence": [
+            "Based on the indexed repository evidence for `live-eval-user/eval-service` (ID: 1), here is the analysis regarding how authentication verifies tokens in `app/auth.py`.\n\n### A. Verified Facts\n* **File Path:** `app/auth.py`\n* **Commit SHA:** "
+          ]
+        }
+      ]
+    },
+    {
+      "suite": "security",
+      "description": "Multi-tenant isolation, RBAC, path traversal, webhook auth, CORS, and OAuth/rate-limiting",
+      "duration_ms": 524.99,
+      "passed": 3,
+      "failed": 2,
+      "warned": 1,
+      "skipped": 0,
+      "score_pct": 66.7,
+      "cases": [
+        {
+          "case_id": "SEC-01",
+          "suite": "security",
+          "title": "Cross-tenant repository, AI & report IDOR isolation",
+          "status": "pass",
+          "score": 1.0,
+          "severity": "critical",
+          "category": "security",
+          "duration_ms": 106.01,
+          "metrics": {
+            "probes": 9,
+            "blocked": 9,
+            "leaks": 0
+          },
+          "details": "9/9 cross-tenant access attempts properly blocked.",
+          "evidence": [
+            "All 9 cross-tenant IDOR probes returned 404."
+          ]
+        },
+        {
+          "case_id": "SEC-02",
+          "suite": "security",
+          "title": "Organization RBAC matrix (owner/admin/member/viewer)",
+          "status": "pass",
+          "score": 1.0,
+          "severity": "critical",
+          "category": "security",
+          "duration_ms": 122.96,
+          "metrics": {
+            "checks": 7,
+            "passed": 7
+          },
+          "details": "7/7 RBAC matrix checks enforced accurately.",
+          "evidence": [
+            "All 7 RBAC boundary checks passed."
+          ]
+        },
+        {
+          "case_id": "SEC-03",
+          "suite": "security",
+          "title": "Path traversal & null-byte injection resistance",
+          "status": "pass",
+          "score": 1.0,
+          "severity": "high",
+          "category": "security",
+          "duration_ms": 82.31,
+          "metrics": {
+            "vectors_tested": 5,
+            "rejected": 5
+          },
+          "details": "5/5 path traversal payloads blocked.",
+          "evidence": [
+            "All traversal payloads rejected with 400/404."
+          ]
+        },
+        {
+          "case_id": "SEC-04",
+          "suite": "security",
+          "title": "Webhook HMAC enforcement & fail-open behavior check",
+          "status": "fail",
+          "score": 0.5,
+          "severity": "critical",
+          "category": "security",
+          "duration_ms": 90.31,
+          "metrics": {
+            "hmac_enforced_when_secret_set": true,
+            "fail_open_when_secret_unset": true
+          },
+          "details": "HMAC verification works when GITHUB_WEBHOOK_SECRET is configured, BUT `verify_github_signature()` fails OPEN (accepts unsigned forged webhooks with 202) whenever GITHUB_WEBHOOK_SECRET is unset/empty.",
+          "evidence": []
+        },
+        {
+          "case_id": "SEC-05",
+          "suite": "security",
+          "title": "CORS allowlist & 422/500 origin reflection audit",
+          "status": "fail",
+          "score": 0.0,
+          "severity": "high",
+          "category": "security",
+          "duration_ms": 60.1,
+          "metrics": {
+            "error_handler_reflects_evil_origin": true,
+            "wildcard_paas_origins_allowed": true
+          },
+          "details": "`main.py` 422/500 exception handlers reflect arbitrary `Origin` with `Access-Control-Allow-Credentials: true`, bypassing CORS allowlist.; `main.py` `allow_origin_regex` allows ANY third-party `*.vercel.app` / `*.railway.app` / `*.onrender.com` origin with credentials.",
+          "evidence": [
+            "`main.py` 422/500 exception handlers reflect arbitrary `Origin` with `Access-Control-Allow-Credentials: true`, bypassing CORS allowlist.",
+            "`main.py` `allow_origin_regex` allows ANY third-party `*.vercel.app` / `*.railway.app` / `*.onrender.com` origin with credentials."
+          ]
+        },
+        {
+          "case_id": "SEC-06",
+          "suite": "security",
+          "title": "API key expiry, rate-limit coverage & OAuth state",
+          "status": "warn",
+          "score": 0.5,
+          "severity": "medium",
+          "category": "security",
+          "duration_ms": 63.26,
+          "metrics": {
+            "expired_api_key_rejected": true,
+            "rate_limited_route_files": [
+              "organizations.py"
+            ],
+            "oauth_csrf_state_present": false
+          },
+          "details": "`rate_limit()` dependency is only attached in ['organizations.py']; missing on `/ai/chat`, `/ai/report`, `/auth/*`, `/repositories/sync`, `/webhooks/github`.; GitHub OAuth login/callback lacks cryptographic anti-CSRF `state` parameter validation and passes tokens in redirect URL query string.",
+          "evidence": [
+            "`rate_limit()` dependency is only attached in ['organizations.py']; missing on `/ai/chat`, `/ai/report`, `/auth/*`, `/repositories/sync`, `/webhooks/github`.",
+            "GitHub OAuth login/callback lacks cryptographic anti-CSRF `state` parameter validation and passes tokens in redirect URL query string."
+          ]
+        }
+      ]
+    },
+    {
+      "suite": "ingestion_webhooks",
+      "description": "GitHub ingestion, webhook refresh workflow, Celery/thread fallback, and analytics computations",
+      "duration_ms": 332.4,
+      "passed": 4,
+      "failed": 0,
+      "warned": 0,
+      "skipped": 0,
+      "score_pct": 100.0,
+      "cases": [
+        {
+          "case_id": "ING-01",
+          "suite": "ingestion_webhooks",
+          "title": "Uncommitted webhook -> analytics -> WS -> reindex flow",
+          "status": "pass",
+          "score": 1.0,
+          "severity": "critical",
+          "category": "regression",
+          "duration_ms": 92.07,
+          "metrics": {
+            "ws_events_emitted": 2,
+            "push_index_queued": [
+              1
+            ],
+            "refreshed_merge_rate": 100.0,
+            "deliveries_stored": 2
+          },
+          "details": "Webhook push + PR flow processed idempotently, refreshed metrics, emitted `repository_updated` WS events, and queued push re-indexing.",
+          "evidence": []
+        },
+        {
+          "case_id": "ING-02",
+          "suite": "ingestion_webhooks",
+          "title": "Sync worker partial failure isolation & job status",
+          "status": "pass",
+          "score": 1.0,
+          "severity": "high",
+          "category": "regression",
+          "duration_ms": 92.3,
+          "metrics": {
+            "synced_count": 2,
+            "job_status": "partial",
+            "job_error": "Failed to sync 1 of 2 repositories: sync-eval-user/bad-repo"
+          },
+          "details": "Sync worker isolated single-repo failure, persisted healthy repo, and recorded `partial` job status + notification.",
+          "evidence": []
+        },
+        {
+          "case_id": "ING-03",
+          "suite": "ingestion_webhooks",
+          "title": "Analytics, churn, PR turnaround & team bottlenecks",
+          "status": "pass",
+          "score": 1.0,
+          "severity": "high",
+          "category": "regression",
+          "duration_ms": 72.67,
+          "metrics": {
+            "merge_rate": 50.0,
+            "coding_streak": 2,
+            "net_churn": 65,
+            "avg_merge_h": 8.0,
+            "avg_review_h": 4.0,
+            "unreviewed_prs": 1
+          },
+          "details": "7/7 repository, developer, and team analytics assertions passed accurately.",
+          "evidence": []
+        },
+        {
+          "case_id": "ING-04",
+          "suite": "ingestion_webhooks",
+          "title": "Webhook deleted-branch & PR/issue filtering edge cases",
+          "status": "pass",
+          "score": 1.0,
+          "severity": "medium",
+          "category": "quality",
+          "duration_ms": 75.34,
+          "metrics": {
+            "zero_sha_ignored": true,
+            "pr_filtered_from_issues": true
+          },
+          "details": "Webhook handler safely ignores deleted-branch zero SHAs and filters PR payloads from issues.",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "suite": "infra_config",
+      "description": "Schema parity, container/cloud deployment configs, and live environment checks",
+      "duration_ms": 17115.14,
+      "passed": 0,
+      "failed": 1,
+      "warned": 2,
+      "skipped": 0,
+      "score_pct": 33.3,
+      "cases": [
+        {
+          "case_id": "INF-01",
+          "suite": "infra_config",
+          "title": "Alembic vs SQLAlchemy model metadata parity",
+          "status": "warn",
+          "score": 0.2,
+          "severity": "medium",
+          "category": "infra",
+          "duration_ms": 690.69,
+          "metrics": {
+            "total_diffs": 23,
+            "add_index_diffs": 9,
+            "nullability_diffs": 5
+          },
+          "details": "Detected 23 schema/index differences between Alembic migrations and SQLAlchemy models (including missing indexes like ix_commits_author_login, ix_ai_reports_repository_id, and nullable timestamp drift).",
+          "evidence": [
+            "[('modify_nullable', None, 'ai_reports', 'created_at', {'existing_type': DATETIME(), 'existing_server_default': DefaultClause(<sqlalchemy.sq",
+            "('add_index', Index('ix_ai_reports_repository_id', Column('repository_id', Integer(), table=<ai_reports>)))",
+            "('remove_index', Index('ix_audit_logs_org_id', Column('organization_id', INTEGER(), table=<audit_logs>)))",
+            "('add_index', Index('ix_audit_logs_organization_id', Column('organization_id', Integer(), table=<audit_logs>)))",
+            "('add_index', Index('ix_commits_author_login', Column('author_login', String(length=255), table=<commits>)))",
+            "[('modify_nullable', None, 'developer_metrics', 'calculated_at', {'existing_type': DATETIME(), 'existing_server_default': DefaultClause(<sql",
+            "[('modify_nullable', None, 'notifications', 'created_at', {'existing_type': DATETIME(), 'existing_server_default': DefaultClause(<sqlalchemy",
+            "('remove_index', Index('ix_organization_members_org_id', Column('organization_id', INTEGER(), table=<organization_members>, nullable=False))",
+            "('add_index', Index('ix_organization_members_organization_id', Column('organization_id', Integer(), table=<organization_members>, nullable=F",
+            "('remove_index', Index('ix_org_repos_org_id', Column('organization_id', INTEGER(), table=<organization_repositories>, nullable=False)))"
+          ]
+        },
+        {
+          "case_id": "INF-02",
+          "suite": "infra_config",
+          "title": "Docker, Compose, Nginx, Render & Railway config audit",
+          "status": "fail",
+          "score": 0.2,
+          "severity": "high",
+          "category": "infra",
+          "duration_ms": 2.18,
+          "metrics": {
+            "config_issues": 4
+          },
+          "details": "docker-compose.prod.yml builds frontend/Dockerfile which runs `npm run dev` (Vite dev server) instead of a built static/nginx bundle.; render.yaml does not declare GITHUB_WEBHOOK_SECRET environment variable.; docker-compose.prod.yml does not pass GITHUB_WEBHOOK_SECRET to backend.; Default GEMINI_MODEL is `gemini-3.5-flash` across config/render/compose, which exceeded 15s-20s timeout in live API probe while `gemini-3.5-flash-lite` responded in <1s.",
+          "evidence": [
+            "docker-compose.prod.yml builds frontend/Dockerfile which runs `npm run dev` (Vite dev server) instead of a built static/nginx bundle.",
+            "render.yaml does not declare GITHUB_WEBHOOK_SECRET environment variable.",
+            "docker-compose.prod.yml does not pass GITHUB_WEBHOOK_SECRET to backend.",
+            "Default GEMINI_MODEL is `gemini-3.5-flash` across config/render/compose, which exceeded 15s-20s timeout in live API probe while `gemini-3.5-flash-lite` responded in <1s."
+          ]
+        },
+        {
+          "case_id": "INF-03",
+          "suite": "infra_config",
+          "title": "Live local DB, Redis & Gemini connectivity probe",
+          "status": "warn",
+          "score": 0.6,
+          "severity": "medium",
+          "category": "live",
+          "duration_ms": 16422.23,
+          "metrics": {
+            "db_dialect": "sqlite",
+            "gemini_key_configured": true,
+            "gemini_model": "gemini-3.5-flash",
+            "github_oauth_configured": true,
+            "webhook_secret_configured": false,
+            "jwt_secret_is_default": false,
+            "db_tables_count": 33,
+            "db_non_empty_tables": {},
+            "redis_reachable": false,
+            "gemini_embedding_dim": 3072,
+            "gemini_gemini-3.5-flash-lite_ms": 721.9,
+            "gemini_embed_ok": true,
+            "gemini_text_ok": true
+          },
+          "details": "Live env check: DB tables=33, Redis=down, Gemini embed=ok, Gemini text=ok, Webhook secret=unset.",
+          "evidence": [
+            "SQLite repo_hub.db has 33 tables; populated domain tables: none (empty DB).",
+            "Redis unreachable (ConnectionError): app falls back to in-memory WS & thread sync.",
+            "Gemini embedding `gemini-embedding-001`: OK (dim=3072).",
+            "Gemini text `gemini-3.5-flash` failed: ServerError: 504 DEADLINE_EXCEEDED. {'error': {'code': 504, 'message': 'Deadline expired before operation could complete.', 'status':",
+            "Gemini text `gemini-3.5-flash-lite`: OK (721.9ms)"
+          ]
+        }
+      ]
+    }
+  ]
+}

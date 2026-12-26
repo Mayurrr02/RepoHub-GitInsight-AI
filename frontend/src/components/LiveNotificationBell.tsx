@@ -20,14 +20,20 @@ export function LiveNotificationBell({ isConnected, lastEvent }: { isConnected: 
   ]);
 
   useEffect(() => {
-    if (lastEvent && lastEvent.event === 'sync_completed') {
+    if (!lastEvent) return;
+    if (lastEvent.event === 'sync_completed' || lastEvent.event === 'sync_failed') {
       const jobId = lastEvent.data?.job_id || Date.now();
+      const key = `${lastEvent.event}-${jobId}`;
       setNotifications(prev => {
-        if (prev.some(n => n.id === `sync-${jobId}`)) return prev;
+        if (prev.some(n => n.id === key)) return prev;
+        const message =
+          lastEvent.event === 'sync_failed'
+            ? `Sync failed: ${lastEvent.data?.error || 'Unknown error'}`
+            : lastEvent.data?.message || 'Repository sync completed successfully.';
         return [
           {
-            id: `sync-${jobId}`,
-            message: lastEvent.data?.message || 'Repository sync completed successfully.',
+            id: key,
+            message,
             time: 'Just now',
             read: false,
           },
