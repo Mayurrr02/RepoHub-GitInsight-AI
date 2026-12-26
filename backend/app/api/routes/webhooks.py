@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import logging
+import threading
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from sqlalchemy import select
@@ -21,10 +22,28 @@ from app.models import (
     ReviewComment,
     WebhookDelivery,
 )
+from app.services.analytics import calculate_developer_metrics, calculate_repository_metrics
 from app.schemas.schemas import WebhookIngestOut
+from app.core.ws_manager import publish_realtime_event
+from app.workers.tasks import index_webhook_revision
 
 logger = logging.getLogger("repohub.webhooks")
 router = APIRouter(prefix="/webhooks", tags=["Webhooks"])
+
+
+def _queue_repository_index(repository_id: int) -> None:
+    """Use Celery when a worker is available; keep local/staging installs functional."""
+    try:
+        from app.workers.celery_app import celery_app
+
+        inspector = celery_app.control.inspect(timeout=0.4)
+        if inspector and inspector.ping():
+            index_webhook_revision.delay(repository_id)
+            return
+    except Exception as exc:
+        logger.info("Celery unavailable for webhook indexing; using background thread: %s", exc)
+
+    threading.Thread(target=index_webhook_revision, args=(repository_id,), daemon=True).start()
 
 
 def verify_github_signature(payload: bytes, signature_header: str | None, secret: str | None) -> bool:
@@ -343,6 +362,34 @@ async def github_webhook_receiver(
         delivery.status = "processed"
         delivery.processed_at = datetime.now(timezone.utc)
         db.commit()
+
+        repositories = db.scalars(
+            select(Repository).where(Repository.github_id == github_repo_id)
+        ).all() if github_repo_id else []
+        user_ids = {repo.user_id for repo in repositories}
+        try:
+            for repository in repositories:
+                calculate_repository_metrics(db, repository)
+            for user_id in user_ids:
+                calculate_developer_metrics(db, user_id)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("Could not refresh analytics after webhook delivery %s", x_github_delivery)
+
+        for repository in repositories:
+            publish_realtime_event(
+                event="repository_updated",
+                data={
+                    "repository_id": repository.id,
+                    "full_name": repository.full_name,
+                    "github_event": x_github_event,
+                    "action": payload.get("action"),
+                },
+                user_id=repository.user_id,
+            )
+            if x_github_event == "push":
+                _queue_repository_index(repository.id)
     except Exception as exc:
         logger.error(f"Error processing webhook {x_github_event}:{x_github_delivery}: {exc}")
         db.rollback()

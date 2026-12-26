@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import axios from 'axios';
+import { api } from '../api/client';
 import { useAuth } from '../store/auth';
 
 export type WSEvent = {
@@ -42,6 +44,21 @@ function getWebSocketUrl(token: string): string {
   return `ws://localhost:8000/api/v1/ws?token=${encodeURIComponent(token)}`;
 }
 
+function isJwtExpired(token: string): boolean {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64));
+    if (typeof payload.exp === 'number') {
+      return payload.exp * 1000 <= Date.now() + 5000;
+    }
+  } catch {
+    // Ignore malformed token
+  }
+  return false;
+}
+
 export function useWebSocket() {
   const token = useAuth(s => s.accessToken);
   const [isConnected, setIsConnected] = useState(false);
@@ -50,7 +67,8 @@ export function useWebSocket() {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<number | null>(null);
   const retryCountRef = useRef<number>(0);
-  const isPageHiddenRef = useRef<boolean>(false);
+  const isUnloadedRef = useRef<boolean>(false);
+  const refreshInFlightRef = useRef<Promise<boolean> | null>(null);
 
   useEffect(() => {
     if (!token) {
@@ -61,16 +79,56 @@ export function useWebSocket() {
       return;
     }
 
-    const wsUrl = getWebSocketUrl(token);
+    isUnloadedRef.current = false;
+    let disposed = false;
 
-    function connect() {
-      if (isPageHiddenRef.current) return;
-      if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
+    async function refreshTokenIfNeeded(force = false): Promise<string | null> {
+      const currentAccess = useAuth.getState().accessToken;
+      if (!currentAccess) return null;
+      if (!force && !isJwtExpired(currentAccess)) {
+        return currentAccess;
+      }
+
+      const refreshToken = useAuth.getState().refreshToken;
+      if (!refreshToken) return null;
+
+      if (!refreshInFlightRef.current) {
+        refreshInFlightRef.current = axios
+          .post(`${api.defaults.baseURL}/auth/refresh`, { refresh_token: refreshToken })
+          .then(({ data }) => {
+            useAuth.getState().setTokens(data.access_token, data.refresh_token);
+            return true;
+          })
+          .catch(() => {
+            return false;
+          })
+          .finally(() => {
+            refreshInFlightRef.current = null;
+          });
+      }
+
+      const ok = await refreshInFlightRef.current;
+      return ok ? useAuth.getState().accessToken : null;
+    }
+
+    async function connect(forceRefresh = false) {
+      if (disposed || isUnloadedRef.current) return;
+      if (
+        wsRef.current &&
+        (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)
+      ) {
+        return;
+      }
+
+      const activeToken = await refreshTokenIfNeeded(forceRefresh);
+      if (!activeToken || disposed || isUnloadedRef.current) return;
+      if (activeToken !== token) {
+        // Store update will re-run useEffect with the fresh token
         return;
       }
 
       try {
-        const ws = new WebSocket(wsUrl);
+        const ws = new WebSocket(getWebSocketUrl(activeToken));
         wsRef.current = ws;
 
         ws.onopen = () => {
@@ -89,21 +147,25 @@ export function useWebSocket() {
           try {
             const parsed: WSEvent = JSON.parse(event.data);
             setLastEvent(parsed);
-          } catch (e) {
+          } catch {
             // Non-JSON message
           }
         };
 
-        ws.onclose = () => {
+        ws.onclose = (event) => {
           setIsConnected(false);
           if ((ws as any)._pingInterval) {
             clearInterval((ws as any)._pingInterval);
           }
-          if (!isPageHiddenRef.current && useAuth.getState().accessToken) {
+          if (wsRef.current === ws) {
+            wsRef.current = null;
+          }
+          if (!disposed && !isUnloadedRef.current && useAuth.getState().accessToken) {
             retryCountRef.current += 1;
             const delay = Math.min(15000, 1000 * Math.pow(1.5, Math.min(retryCountRef.current, 8)));
+            const needsRefresh = event.code === 1008 || isJwtExpired(activeToken);
             reconnectTimeoutRef.current = window.setTimeout(() => {
-              connect();
+              connect(needsRefresh);
             }, delay);
           }
         };
@@ -111,40 +173,39 @@ export function useWebSocket() {
         ws.onerror = () => {
           try {
             ws.close();
-          } catch (e) {
+          } catch {
             // ignore
           }
         };
-      } catch (err) {
+      } catch {
         setIsConnected(false);
       }
     }
 
-    // Handle Back-Forward Cache (BFCache) and visibility changes gracefully
+    // Only close on actual page unload / BFCache hide, NOT on tab switches
     const handlePageHide = () => {
-      isPageHiddenRef.current = true;
+      isUnloadedRef.current = true;
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
       }
       if (wsRef.current) {
         try {
-          wsRef.current.close(1000, 'Page hidden');
-        } catch (e) {
+          wsRef.current.close(1000, 'Page hide');
+        } catch {
           // ignore
         }
       }
     };
 
     const handlePageShow = () => {
-      isPageHiddenRef.current = false;
+      isUnloadedRef.current = false;
       connect();
     };
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        handlePageHide();
-      } else if (document.visibilityState === 'visible') {
-        handlePageShow();
+      if (document.visibilityState === 'visible') {
+        isUnloadedRef.current = false;
+        connect();
       }
     };
 
@@ -155,6 +216,7 @@ export function useWebSocket() {
     connect();
 
     return () => {
+      disposed = true;
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pageshow', handlePageShow);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -168,9 +230,10 @@ export function useWebSocket() {
         }
         try {
           wsRef.current.close();
-        } catch (e) {
+        } catch {
           // ignore
         }
+        wsRef.current = null;
       }
     };
   }, [token]);

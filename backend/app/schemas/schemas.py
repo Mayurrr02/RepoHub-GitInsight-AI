@@ -92,6 +92,20 @@ class RefreshRequest(BaseModel):
 class SyncQueued(BaseModel):
     job_id: int
     status: str
+    progress: int = 0
+    step: str | None = None
+
+
+class SyncJobStatusOut(BaseModel):
+    job_id: int
+    status: str
+    progress: int = 0
+    step: str | None = None
+    total_repos: int = 0
+    processed_repos: int = 0
+    error: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
 
 
 # --- Organizations & RBAC Schemas ---

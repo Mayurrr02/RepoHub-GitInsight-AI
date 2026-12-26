@@ -18,15 +18,17 @@ def _to_utc(dt: datetime | None) -> datetime | None:
 
 
 def calculate_repository_metrics(db: Session, repository: Repository) -> RepositoryMetric:
-    commits = db.scalars(select(Commit).where(Commit.repository_id == repository.id)).all()
-    prs = db.scalars(select(PullRequest).where(PullRequest.repository_id == repository.id)).all()
-    issues = db.scalars(select(Issue).where(Issue.repository_id == repository.id)).all()
-    valid_commits = [c for c in commits if c.committed_at is not None]
-    days_active = len({c.committed_at.date() for c in valid_commits})
-    merge_rate = 100 * sum(pr.merged_at is not None for pr in prs) / len(prs) if prs else 0
-    issue_rate = 100 * sum(issue.closed_at is not None for issue in issues) / len(issues) if issues else 0
+    commit_dates = db.scalars(select(Commit.committed_at).where(Commit.repository_id == repository.id)).all()
+    pr_merged_dates = db.scalars(select(PullRequest.merged_at).where(PullRequest.repository_id == repository.id)).all()
+    issue_closed_dates = db.scalars(select(Issue.closed_at).where(Issue.repository_id == repository.id)).all()
+
+    valid_commit_dates = [dt for dt in commit_dates if dt is not None]
+    days_active = len({dt.date() for dt in valid_commit_dates})
+    merge_rate = 100 * sum(merged_at is not None for merged_at in pr_merged_dates) / len(pr_merged_dates) if pr_merged_dates else 0
+    issue_rate = 100 * sum(closed_at is not None for closed_at in issue_closed_dates) / len(issue_closed_dates) if issue_closed_dates else 0
     now = datetime.now(timezone.utc)
-    active_30d = sum(_to_utc(c.committed_at) >= now - timedelta(days=30) for c in valid_commits)
+    cutoff_30d = now - timedelta(days=30)
+    active_30d = sum(_to_utc(dt) >= cutoff_30d for dt in valid_commit_dates)
     activity = _score(active_30d * 4 + days_active * 1.5)
     documentation = 100 if repository.description else 35
     maintenance = _score(issue_rate * .45 + merge_rate * .35 + min(active_30d * 2, 20))

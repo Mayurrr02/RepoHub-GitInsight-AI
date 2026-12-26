@@ -450,3 +450,80 @@ def test_sync_repositories_end_to_end_pipeline(client, db):
     search_resp = client.get(f"/api/v1/repositories/{repo_id}/files/search?q=sync_handler", headers=headers)
     assert search_resp.status_code == 200
     assert search_resp.json()["total_hits"] == 1
+
+    # Sync job status polling endpoints & tenant isolation
+    job_resp = client.get(f"/api/v1/repositories/sync/{job.id}", headers=headers)
+    assert job_resp.status_code == 200
+    job_data = job_resp.json()
+    assert job_data["job_id"] == job.id
+    assert job_data["status"] == "completed"
+    assert job_data["progress"] == 100
+    assert job_data["total_repos"] == 1
+    assert job_data["processed_repos"] == 1
+
+    latest_resp = client.get("/api/v1/repositories/sync/latest", headers=headers)
+    assert latest_resp.status_code == 200
+    assert latest_resp.json()["job_id"] == job.id
+
+    other = User(github_id=9702, login="other-sync-user", name="Other")
+    db.add(other)
+    db.commit()
+    assert client.get(f"/api/v1/repositories/sync/{job.id}", headers=_auth(other)).status_code == 404
+    assert client.get("/api/v1/repositories/sync/latest", headers=_auth(other)).json()["status"] == "idle"
+
+
+@pytest.mark.asyncio
+async def test_indexer_batches_embeddings_and_skips_unchanged_revision(db):
+    user = User(github_id=9800, login="batch-idx-user")
+    db.add(user)
+    db.flush()
+    repo = Repository(
+        user_id=user.id,
+        github_id=98001,
+        name="batch-repo",
+        full_name="batch-idx-user/batch-repo",
+        html_url="https://github.com/batch-idx-user/batch-repo",
+    )
+    db.add(repo)
+    db.commit()
+
+    tree = [
+        {"type": "blob", "path": "app/a.py"},
+        {"type": "blob", "path": "app/b.py"},
+        {"type": "blob", "path": "app/binary.py"},
+    ]
+
+    async def fake_content(_tok, _full, path, ref=None):
+        if path == "app/binary.py":
+            return "ELF\x00\x00binary"
+        return f"def fn_{path[-4]}():\n    return '{path}'\n"
+
+    batch_calls = []
+
+    async def spy_batch(texts):
+        batch_calls.append(list(texts))
+        return [[0.1, 0.2, 0.3] for _ in texts]
+
+    with patch("app.services.code_indexer.fetch_repository_tree", new=AsyncMock(return_value=tree)), \
+         patch("app.services.code_indexer.fetch_file_content", new=fake_content), \
+         patch("app.services.code_indexer.embedding_service.get_embeddings_batch", side_effect=spy_batch):
+        res1 = await index_repository_revision(db, repo, "tok", target_sha="sha-batch-1")
+        assert res1["status"] == "completed"
+        assert res1["indexed_files"] == 2
+        assert len(batch_calls) == 1
+        assert len(batch_calls[0]) == 2
+
+    # Unchanged SHA when target_sha is None should skip re-indexing
+    cursor = db.query(RepositorySyncCursor).filter(RepositorySyncCursor.repository_id == repo.id).one()
+    cursor.last_commit_sha = "sha-batch-1"
+    db.commit()
+
+    with patch("app.services.code_indexer.fetch_repository_tree", side_effect=AssertionError("Should not re-fetch")):
+        res2 = await index_repository_revision(db, repo, "tok")
+        assert res2.get("skipped") is True
+
+    # Transient empty tree during forced re-index must preserve existing chunks
+    with patch("app.services.code_indexer.fetch_repository_tree", new=AsyncMock(return_value=[])):
+        res3 = await index_repository_revision(db, repo, "tok", target_sha="sha-batch-1")
+        assert res3["indexed_chunks"] >= 2
+    assert db.query(CodeChunk).filter(CodeChunk.repository_id == repo.id, CodeChunk.commit_sha == "sha-batch-1").count() == 2

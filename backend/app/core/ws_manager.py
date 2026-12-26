@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import ssl
+import time
 from collections import defaultdict
 from typing import Any
 from fastapi import WebSocket
@@ -12,6 +13,7 @@ from app.core.metrics import active_websockets
 
 logger = logging.getLogger("repohub.websocket")
 REDIS_EVENT_CHANNEL = "repohub:events"
+_redis_publish_backoff_until = 0.0
 
 
 class WebSocketManager:
@@ -68,7 +70,13 @@ class WebSocketManager:
 
         while True:
             try:
-                kwargs: dict[str, Any] = {"decode_responses": True, "socket_timeout": 30}
+                kwargs: dict[str, Any] = {
+                    "decode_responses": True,
+                    "socket_connect_timeout": 5,
+                    "socket_timeout": None,
+                    "socket_keepalive": True,
+                    "health_check_interval": 30,
+                }
                 if settings.redis_url.startswith("rediss://"):
                     kwargs["ssl_cert_reqs"] = ssl.CERT_NONE
 
@@ -109,6 +117,14 @@ class WebSocketManager:
                     logger.debug(f"Redis pub/sub reconnect attempt failed: {exc}. Next retry in {retry_delay}s...")
                 await asyncio.sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, max_delay)
+            finally:
+                if self._redis_client:
+                    try:
+                        close_fn = getattr(self._redis_client, "aclose", None) or self._redis_client.close
+                        await close_fn()
+                    except Exception:
+                        pass
+                    self._redis_client = None
 
     def start_background_task(self):
         if not self._pubsub_task or self._pubsub_task.done():
@@ -168,9 +184,14 @@ def publish_realtime_event(
             logger.debug(f"Direct threadsafe WS delivery: {e}")
 
     # 2. Multi-instance distributed delivery via Redis Pub/Sub
+    global _redis_publish_backoff_until
+    now = time.monotonic()
+    if now < _redis_publish_backoff_until:
+        return
+
     try:
         import redis
-        kwargs: dict[str, Any] = {"socket_timeout": 3, "socket_connect_timeout": 3}
+        kwargs: dict[str, Any] = {"socket_timeout": 1.0, "socket_connect_timeout": 0.5}
         if settings.redis_url.startswith("rediss://"):
             kwargs["ssl_cert_reqs"] = ssl.CERT_NONE
 
@@ -178,5 +199,6 @@ def publish_realtime_event(
         client.publish(REDIS_EVENT_CHANNEL, json.dumps(payload))
         client.close()
     except Exception as exc:
+        _redis_publish_backoff_until = time.monotonic() + 30.0
         logger.debug(f"Redis publish omitted or failed: {exc}")
 

@@ -333,6 +333,19 @@ def extract_chunks_and_symbols(filepath: str, content: str) -> tuple[list[Extrac
         return parse_fallback_chunks(content.splitlines(), lang), []
 
 
+_DOC_AND_CONFIG_EXTS = {".md", ".json", ".yaml", ".yml", ".html", ".css"}
+
+
+def _prioritize_source_files(paths: list[str], limit: int = 50) -> list[str]:
+    """Prioritize primary source code files over docs/config when capping tree indexing."""
+    code_files = [
+        p for p in paths
+        if "." in p.rsplit("/", 1)[-1] and ("." + p.rsplit(".", 1)[-1].lower()) not in _DOC_AND_CONFIG_EXTS
+    ]
+    other_files = [p for p in paths if p not in set(code_files)]
+    return (code_files + other_files)[:limit]
+
+
 async def index_repository_revision(
     db: Session,
     repository: Repository,
@@ -342,10 +355,10 @@ async def index_repository_revision(
     """Index an entire repository revision into code chunks and symbols."""
     # 1. Determine revision SHA
     commit_sha = target_sha
+    cursor = db.scalar(
+        select(RepositorySyncCursor).where(RepositorySyncCursor.repository_id == repository.id)
+    )
     if not commit_sha:
-        cursor = db.scalar(
-            select(RepositorySyncCursor).where(RepositorySyncCursor.repository_id == repository.id)
-        )
         if cursor and cursor.last_commit_sha:
             commit_sha = cursor.last_commit_sha
         else:
@@ -357,10 +370,34 @@ async def index_repository_revision(
             )
             commit_sha = latest or "HEAD"
 
+    # Skip redundant re-indexing during automatic sync if this exact SHA is already indexed
+    if (
+        target_sha is None
+        and cursor
+        and cursor.indexing_status == "completed"
+        and cursor.indexed_commit_sha == commit_sha
+        and (cursor.indexed_chunks_count or 0) > 0
+        and db.scalar(
+            select(CodeChunk.id)
+            .where(CodeChunk.repository_id == repository.id, CodeChunk.commit_sha == commit_sha)
+            .limit(1)
+        )
+        is not None
+    ):
+        logger.info(f"Skipping code indexing for {repository.full_name}@{commit_sha}: already indexed")
+        return {
+            "status": "completed",
+            "commit_sha": commit_sha,
+            "indexed_files": cursor.indexed_files_count,
+            "indexed_chunks": cursor.indexed_chunks_count,
+            "indexed_symbols": 0,
+            "skipped": True,
+        }
+
+    previous_status = cursor.indexing_status if cursor else "idle"
+    previous_sha = cursor.indexed_commit_sha if cursor else None
+
     # Update cursor to running
-    cursor = db.scalar(
-        select(RepositorySyncCursor).where(RepositorySyncCursor.repository_id == repository.id)
-    )
     if not cursor:
         cursor = RepositorySyncCursor(
             repository_id=repository.id,
@@ -376,15 +413,29 @@ async def index_repository_revision(
     logger.info(f"Starting code indexing for {repository.full_name} at commit {commit_sha}")
 
     try:
-        # 2. Fetch Git tree
+        # 2. Fetch Git tree before mutating existing indexed chunks
         tree_items = await fetch_repository_tree(access_token, repository.full_name, commit_sha)
+        if not tree_items:
+            logger.warning(f"Empty or unavailable git tree for {repository.full_name}@{commit_sha}; preserving existing index")
+            cursor.indexing_status = previous_status if previous_sha == commit_sha else "completed"
+            cursor.indexed_commit_sha = previous_sha or commit_sha
+            cursor.last_sync_at = datetime.now(timezone.utc)
+            db.commit()
+            return {
+                "status": cursor.indexing_status,
+                "commit_sha": commit_sha,
+                "indexed_files": cursor.indexed_files_count or 0,
+                "indexed_chunks": cursor.indexed_chunks_count or 0,
+                "indexed_symbols": 0,
+            }
+
         candidate_files = [
             item["path"] for item in tree_items
             if item.get("type") == "blob" and not should_skip_file(item.get("path", ""))
         ]
 
         # Prioritize top 50 source files to keep initial index bounded and responsive
-        prioritized_files = candidate_files[:50]
+        prioritized_files = _prioritize_source_files(candidate_files, limit=50)
         logger.info(f"Found {len(candidate_files)} source files. Indexing top {len(prioritized_files)}.")
 
         # Remove existing chunks/symbols for this specific revision if re-indexing
@@ -402,11 +453,21 @@ async def index_repository_revision(
         )
         db.commit()
 
+        # Prefetch existing embeddings for this repository in one query to avoid per-chunk DB roundtrips
+        emb_cache: dict[str, str] = dict(
+            db.execute(
+                select(CodeChunk.content_hash, CodeChunk.embedding).where(
+                    CodeChunk.repository_id == repository.id,
+                    CodeChunk.embedding.isnot(None),
+                )
+            ).all()
+        )
+
         total_chunks = 0
         total_symbols = 0
         indexed_files = 0
 
-        sem = asyncio.Semaphore(5)
+        sem = asyncio.Semaphore(8)
 
         async def _fetch_limited(fp: str) -> tuple[str, str | None]:
             async with sem:
@@ -414,26 +475,21 @@ async def index_repository_revision(
 
         fetched_files = await asyncio.gather(*(_fetch_limited(fp) for fp in prioritized_files))
 
+        pending_by_hash: dict[str, tuple[str, list[CodeChunk]]] = {}
+
         for file_path, content in fetched_files:
-            if not content or len(content.encode("utf-8")) > MAX_FILE_SIZE:
+            if not content:
+                continue
+            raw_bytes = content.encode("utf-8", errors="ignore")
+            if len(raw_bytes) > MAX_FILE_SIZE or is_binary(raw_bytes):
                 continue
 
             lang = detect_language(file_path)
             chunks, symbols = extract_chunks_and_symbols(file_path, content)
 
-            chunks_to_embed: list[CodeChunk] = []
             for chunk in chunks:
                 c_hash = hash_content(chunk.content)
-                # Check for existing embedding with the same content hash in this repo
-                existing_emb = db.scalar(
-                    select(CodeChunk.embedding)
-                    .where(
-                        CodeChunk.repository_id == repository.id,
-                        CodeChunk.content_hash == c_hash,
-                        CodeChunk.embedding.isnot(None),
-                    )
-                    .limit(1)
-                )
+                existing_emb = emb_cache.get(c_hash)
 
                 chunk_obj = CodeChunk(
                     repository_id=repository.id,
@@ -450,16 +506,10 @@ async def index_repository_revision(
                 )
                 db.add(chunk_obj)
                 if existing_emb is None:
-                    chunks_to_embed.append(chunk_obj)
+                    if c_hash not in pending_by_hash:
+                        pending_by_hash[c_hash] = (chunk.content, [])
+                    pending_by_hash[c_hash][1].append(chunk_obj)
                 total_chunks += 1
-
-            if chunks_to_embed:
-                try:
-                    vectors = await embedding_service.get_embeddings_batch([c.content for c in chunks_to_embed])
-                    for c_obj, vec in zip(chunks_to_embed, vectors):
-                        c_obj.embedding = json.dumps(vec)
-                except Exception as emb_exc:
-                    logger.warning(f"Embedding generation skipped for {file_path}: {emb_exc}")
 
             for sym in symbols:
                 sym_obj = CodeSymbol(
@@ -477,6 +527,18 @@ async def index_repository_revision(
                 total_symbols += 1
 
             indexed_files += 1
+
+        if pending_by_hash:
+            try:
+                unique_hashes = list(pending_by_hash.keys())
+                unique_texts = [pending_by_hash[h][0] for h in unique_hashes]
+                vectors = await embedding_service.get_embeddings_batch(unique_texts)
+                for h, vec in zip(unique_hashes, vectors):
+                    encoded = json.dumps(vec)
+                    for c_obj in pending_by_hash[h][1]:
+                        c_obj.embedding = encoded
+            except Exception as emb_exc:
+                logger.warning(f"Batch embedding generation skipped for {repository.full_name}: {emb_exc}")
 
         cursor.indexing_status = "completed"
         cursor.indexed_commit_sha = commit_sha

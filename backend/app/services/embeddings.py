@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -6,6 +7,7 @@ from typing import Sequence
 from app.core.config import get_settings
 
 logger = logging.getLogger("repohub.embeddings")
+_EMBED_BATCH_SIZE = 50
 
 
 def cosine_similarity(v1: list[float], v2: list[float]) -> float:
@@ -55,20 +57,33 @@ class EmbeddingService:
                         retry_options=genai.types.HttpRetryOptions(attempts=2),
                     ),
                 )
-                for model_name in ("gemini-embedding-001", "gemini-embedding-2"):
-                    try:
+
+                def _embed_chunked(model_name: str, all_texts: list[str]) -> list[list[float]] | None:
+                    collected: list[list[float]] = []
+                    for start in range(0, len(all_texts), _EMBED_BATCH_SIZE):
+                        batch = all_texts[start:start + _EMBED_BATCH_SIZE]
                         response = client.models.embed_content(
                             model=model_name,
-                            contents=list(texts),
+                            contents=batch,
                         )
-                        if response and hasattr(response, "embeddings") and response.embeddings:
-                            embeddings = [
-                                [float(x) for x in emb.values]
-                                for emb in response.embeddings
-                                if hasattr(emb, "values")
-                            ]
-                            if len(embeddings) == len(texts):
-                                return embeddings
+                        if not response or not getattr(response, "embeddings", None):
+                            return None
+                        batch_vecs = [
+                            [float(x) for x in emb.values]
+                            for emb in response.embeddings
+                            if hasattr(emb, "values")
+                        ]
+                        if len(batch_vecs) != len(batch):
+                            return None
+                        collected.extend(batch_vecs)
+                    return collected if len(collected) == len(all_texts) else None
+
+                text_list = list(texts)
+                for model_name in ("gemini-embedding-001", "gemini-embedding-2"):
+                    try:
+                        embeddings = await asyncio.to_thread(_embed_chunked, model_name, text_list)
+                        if embeddings is not None:
+                            return embeddings
                     except Exception:
                         continue
             except Exception as exc:

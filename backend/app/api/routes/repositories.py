@@ -35,6 +35,7 @@ from app.schemas.schemas import (
     RepositoryDetailOut,
     RepositoryIntelligenceOut,
     RepositoryOut,
+    SyncJobStatusOut,
     SyncQueued,
 )
 from app.services.analytics import calculate_repository_metrics
@@ -59,6 +60,45 @@ def list_repositories(user: User = Depends(current_user), db: Session = Depends(
         .where(Repository.user_id == user.id)
         .order_by(Repository.updated_at.desc().nullslast())
     ).all()
+
+
+def _serialize_sync_job(job: SyncJob | None) -> SyncJobStatusOut:
+    if not job:
+        return SyncJobStatusOut(job_id=0, status="idle", progress=0, step=None)
+    return SyncJobStatusOut(
+        job_id=job.id,
+        status=job.status,
+        progress=job.progress or 0,
+        step=job.step,
+        total_repos=job.total_repos or 0,
+        processed_repos=job.processed_repos or 0,
+        error=job.error,
+        started_at=job.started_at,
+        completed_at=job.completed_at,
+    )
+
+
+@router.get("/sync/latest", response_model=SyncJobStatusOut)
+def get_latest_sync_job(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Get the most recent synchronization job status for the current user."""
+    job = db.scalar(
+        select(SyncJob)
+        .where(SyncJob.user_id == user.id)
+        .order_by(SyncJob.id.desc())
+        .limit(1)
+    )
+    return _serialize_sync_job(job)
+
+
+@router.get("/sync/{job_id}", response_model=SyncJobStatusOut)
+def get_sync_job_status(job_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Get status and progress for a specific synchronization job."""
+    job = db.scalar(
+        select(SyncJob).where(SyncJob.id == job_id, SyncJob.user_id == user.id)
+    )
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sync job not found")
+    return _serialize_sync_job(job)
 
 
 @router.get("/{id}", response_model=RepositoryDetailOut)
@@ -424,7 +464,7 @@ def _redis_broker_reachable() -> bool:
         import redis
         from app.core.config import get_settings
         redis_url = get_settings().redis_url
-        kwargs = {"socket_connect_timeout": 0.5, "socket_timeout": 0.5}
+        kwargs = {"socket_connect_timeout": 0.3, "socket_timeout": 0.3}
         if redis_url.startswith("rediss://"):
             kwargs["ssl_cert_reqs"] = None
         client = redis.from_url(redis_url, **kwargs)
@@ -438,7 +478,7 @@ def _redis_broker_reachable() -> bool:
 def _celery_worker_active() -> bool:
     try:
         from app.workers.celery_app import celery_app
-        inspector = celery_app.control.inspect(timeout=0.4)
+        inspector = celery_app.control.inspect(timeout=0.3)
         ping_res = inspector.ping() if inspector else None
         return bool(ping_res)
     except Exception:
@@ -449,7 +489,12 @@ def _celery_worker_active() -> bool:
 def queue_sync(user: User = Depends(current_user), db: Session = Depends(get_db)):
     if not user.github_account:
         raise HTTPException(409, "No linked GitHub account")
-    job = SyncJob(user_id=user.id, status="queued")
+    job = SyncJob(
+        user_id=user.id,
+        status="queued",
+        progress=5,
+        step="Queued repository synchronization...",
+    )
     db.add(job)
     db.commit()
     db.refresh(job)
@@ -467,4 +512,4 @@ def queue_sync(user: User = Depends(current_user), db: Session = Depends(get_db)
         thread = threading.Thread(target=sync_repositories, args=(job.id,), daemon=True)
         thread.start()
 
-    return SyncQueued(job_id=job.id, status=job.status)
+    return SyncQueued(job_id=job.id, status=job.status, progress=job.progress, step=job.step)
