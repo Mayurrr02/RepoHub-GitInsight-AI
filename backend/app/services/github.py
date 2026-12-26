@@ -5,6 +5,8 @@ import base64
 from datetime import datetime, timezone
 import httpx
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 from app.models import (
     Branch,
@@ -140,7 +142,9 @@ async def fetch_repository_data(access_token: str, full_name: str, max_items: in
             req_params = {"per_page": 100, "state": "all"}
             if params:
                 req_params.update(params)
-            resp = await _github_request(client, f"{GITHUB_API}/repos/{full_name}/{path}", params=req_params)
+            repo_path = f"{GITHUB_API}/repos/{full_name}"
+            url = f"{repo_path}/{path}" if path else repo_path
+            resp = await _github_request(client, url, params=req_params)
             if not resp or resp.status_code in (404, 409, 204):
                 return default if default is not None else ([] if path != "languages" else {})
             if resp.status_code >= 400:
@@ -275,17 +279,28 @@ def persist_repository_data(db: Session, repository: Repository, data: dict) -> 
         is_default = (branch_name == default_branch_name)
         is_protected = branch_data.get("protected", False)
 
-        _upsert(
-            db,
-            Branch,
-            {"repository_id": repository.id, "name": branch_name},
-            {
-                "commit_sha": commit_sha,
-                "is_default": is_default,
-                "is_protected": is_protected,
-                "updated_at": datetime.now(timezone.utc),
-            },
-        )
+        branch_values = {
+            "commit_sha": commit_sha,
+            "is_default": is_default,
+            "is_protected": is_protected,
+            "updated_at": datetime.now(timezone.utc),
+        }
+        branch_filters = {"repository_id": repository.id, "name": branch_name}
+        dialect = db.get_bind().dialect.name
+        if dialect == "postgresql":
+            statement = pg_insert(Branch).values(**branch_filters, **branch_values)
+            statement = statement.on_conflict_do_update(
+                constraint="uq_branch_repository_name", set_=branch_values
+            )
+            db.execute(statement)
+        elif dialect == "sqlite":
+            statement = sqlite_insert(Branch).values(**branch_filters, **branch_values)
+            statement = statement.on_conflict_do_update(
+                index_elements=[Branch.repository_id, Branch.name], set_=branch_values
+            )
+            db.execute(statement)
+        else:
+            _upsert(db, Branch, branch_filters, branch_values)
     db.flush()
 
     # 3. Index detailed commits map
